@@ -1,16 +1,15 @@
-# AI Context Blueprint — Proxmox Control Center (v5.5 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.6 Enterprise Hardened)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.5 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.6 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with v5.5 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **English-Only Standard:** In accordance with v5.6 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Docker Architecture: 3-Stage Deps Injection & Non-Root Security (v5.5)
-- **Replaces Fragile Trace Anchor:** v5.5 completely eliminates the fragile "Trace Anchor" anti-pattern (vulnerable to aggressive tree-shaking and NFT module pruning) in favor of the bulletproof **3-Stage Deps Injection** architecture.
-- **Sub-150MB Footprint:** Delivers a lean production container with zero dev-dependencies bloat while guaranteeing standalone scripts resolve without failure.
+## 2. Docker Architecture: 3-Stage Deps Injection & Non-Root Security (v5.6)
+- **Bulletproof 3-Stage Architecture:** Eliminates fragile trace-anchors in favor of explicit production dependency isolation, maintaining a lean sub-150MB footprint.
 - **Stage 1 (deps):**
   - Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
   - Executes `npm install --omit=dev --no-fund --no-audit` to generate a pristine, production-only `node_modules` directory.
@@ -29,27 +28,28 @@
     3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
     4. `node server.js` (Next.js Standalone Runner)
 
-## 3. Universal PullOps & Automated Custom App Store (v5.5)
+## 3. Universal PullOps & Automated Custom App Store (v5.6)
 - **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
   - Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
   - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
   - Native container healthcheck via Node fetch (`/api/health`).
 - **Artifact 2: Dynamic Template `{PROJECT_NAME}.xml` (`proxmox.xml`):**
-  - Dynamically named `proxmox.xml` to prevent collision bugs in public Community Applications template repositories.
+  - Dynamically named `proxmox.xml` (matching repository name) to prevent collision bugs in public Community Applications template repositories.
+  - Located cleanly in root `/proxmox.xml` per Root-Only Path Rule (no duplicate directories).
   - Direct integration with Unraid Docker Manager and Community Applications store.
   - Exposes WebUI port `3008:3000`.
   - Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
-## 4. GitOps Cloud Pipeline & Cross-Repository Publishing (v5.5)
+## 4. GitOps Cloud Pipeline & Root-Only Path Rule (v5.6)
 - **Workflow (`.github/workflows/docker-publish.yml`):**
   - **TASK 1 (Cloud Image Build):**
     - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
     - Logs into `ghcr.io` using `secrets.GITHUB_TOKEN`.
     - GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
   - **TASK 2 (Cross-Repository Template Publishing):**
-    - Automatically publishes `proxmox.xml` to a dedicated public Unraid Community Applications store repository (e.g. `unraid-templates`).
+    - **ROOT-ONLY PATH RULE (v5.6 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
+    - Creating subfolders (such as `/templates`) or duplicating the file is strictly forbidden, eliminating CI/CD duplication bugs and template lookup failures in Unraid CA.
     - Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
-    - Ensures instant discovery and installation in the native Unraid GUI.
 
 ## 5. UI Resource Metrics & Operational Precision
 - **vCPU Allocate & RAM Totale Assegnata:**

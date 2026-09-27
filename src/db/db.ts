@@ -1,5 +1,5 @@
 /**
- * Database Entrypoint (v5.5 Enterprise Hardened)
+ * Database Entrypoint (v5.6 Enterprise Hardened)
  * Clean typed re-exports of PostgreSQL connection pool, Drizzle ORM instance,
  * and database configuration utilities.
  */

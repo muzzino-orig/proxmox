@@ -1,5 +1,5 @@
 # ==============================================================================
-# MASTER SYSTEM INSTRUCTIONS v5.5 (UNRAID ENTERPRISE HARDENED)
+# MASTER SYSTEM INSTRUCTIONS v5.6 (UNRAID ENTERPRISE HARDENED)
 # 3-STAGE DEPS INJECTION & NON-ROOT ZERO-TRUST DOCKERFILE
 # Guarantees standalone CLI scripts (Drizzle/pg/bcryptjs) resolve reliably
 # while maintaining a lean sub-150MB production footprint.
@@ -48,7 +48,7 @@ ENV HOSTNAME="0.0.0.0"
 # Install bash for entrypoint execution (Healthcheck is handled via native Node fetch)
 RUN apk add --no-cache bash
 
-# NON-ROOT SECURITY (CISO ALERT - v5.5): System group and user creation
+# NON-ROOT SECURITY (CISO ALERT - v5.6): System group and user creation
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
 # Ensure public folder exists
@@ -64,7 +64,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/drizzle.config.ts ./drizzle.confi
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
 
-# 2. 3-STAGE DEPS INJECTION (ARCHITECT ALERT - v5.5):
+# 2. 3-STAGE DEPS INJECTION (ARCHITECT ALERT - v5.6):
 # Copy clean production node_modules EXCLUSIVELY from the 'deps' stage.
 # This overrides Next.js NFT and guarantees bulletproof module resolution for scripts/migrate.js.
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
