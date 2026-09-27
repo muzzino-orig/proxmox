@@ -1,0 +1,17 @@
+services:
+  web_app:
+    container_name: proxmox_manager_web
+    image: ghcr.io/Muzzino-orig/proxmox:latest
+    ports:
+      - "3008:3000"
+    env_file:
+      - /mnt/user0/appdata/_secrets/progetti.env
+    environment:
+      - PROJECT_DB_NAME=proxmox_manager
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s

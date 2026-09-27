@@ -1,0 +1,230 @@
+'use client';
+
+import React from 'react';
+import {
+  Power,
+  Activity,
+  Cpu,
+  Clock,
+  Radio,
+  AlertTriangle,
+  CheckCircle2,
+  Lock,
+  Layers,
+  ArrowUpRight,
+  Wrench,
+} from 'lucide-react';
+import { formatUptime } from '@/lib/formatters';
+
+interface ServerStatusBarProps {
+  online: boolean;
+  latencyMs: number | null;
+  lastChecked: string | null;
+  statusMessage: string;
+  uptimeSeconds?: number;
+  nodeName: string;
+  hostIp: string;
+  macAddress: string;
+  broadcastIp: string;
+  isAuthenticated: boolean;
+  isWolInProgress: boolean;
+  onOpenWolModal: () => void;
+  onOpenShutdownModal: () => void;
+  onOpenNodeDetails?: () => void;
+  onOpenDiagnostics?: () => void;
+}
+
+export function ServerStatusBar({
+  online,
+  latencyMs,
+  lastChecked,
+  statusMessage,
+  uptimeSeconds,
+  nodeName,
+  hostIp,
+  macAddress,
+  broadcastIp,
+  isAuthenticated,
+  isWolInProgress,
+  onOpenWolModal,
+  onOpenShutdownModal,
+  onOpenNodeDetails,
+  onOpenDiagnostics,
+}: ServerStatusBarProps) {
+  return (
+    <div
+      className={`relative overflow-hidden rounded-2xl border transition-all duration-300 ${
+        online
+          ? 'bg-gradient-to-b from-slate-900/90 to-slate-950/90 border-emerald-500/30 shadow-lg shadow-emerald-950/20'
+          : 'bg-gradient-to-b from-slate-900/90 to-slate-950/90 border-slate-800 shadow-md'
+      }`}
+    >
+      {/* Top ambient glow bar */}
+      <div
+        className={`h-1.5 w-full ${
+          online
+            ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-600'
+            : isWolInProgress
+            ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 animate-pulse'
+            : 'bg-gradient-to-r from-rose-600 via-slate-600 to-rose-700'
+        }`}
+      />
+
+      <div className="p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          {/* Status identity & badges */}
+          <div className="flex items-start gap-4">
+            <div
+              className={`p-3.5 rounded-2xl shrink-0 border ${
+                online
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  : isWolInProgress
+                  ? 'bg-orange-500/10 border-orange-500/30 text-orange-400 animate-bounce'
+                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+              }`}
+            >
+              <Power className="w-7 h-7" />
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
+                    online
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : isWolInProgress
+                      ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40 animate-pulse'
+                      : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      online
+                        ? 'bg-emerald-400 animate-ping'
+                        : isWolInProgress
+                        ? 'bg-orange-400 animate-ping'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                  {online ? 'Nodo Proxmox Online' : isWolInProgress ? 'Avvio in Corso (WoL)' : 'Server Spento / Offline'}
+                </span>
+
+                {latencyMs !== null && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 text-xs font-mono border border-slate-700">
+                    <Activity className="w-3 h-3 text-emerald-400" />
+                    {latencyMs} ms
+                  </span>
+                )}
+
+                {online && uptimeSeconds !== undefined && uptimeSeconds > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 text-xs font-mono border border-slate-700">
+                    <Clock className="w-3 h-3 text-orange-400" />
+                    Uptime: {formatUptime(uptimeSeconds)}
+                  </span>
+                )}
+              </div>
+
+              <h2
+                className="text-xl sm:text-2xl font-bold text-white tracking-tight"
+                suppressHydrationWarning
+              >
+                {hostIp ? `${nodeName}.lan (${hostIp})` : `Nodo ${nodeName}`}
+              </h2>
+
+              <p
+                className="text-xs sm:text-sm text-slate-400 mt-1 flex items-center gap-1.5"
+                suppressHydrationWarning
+              >
+                <span>{statusMessage}</span>
+                {lastChecked && (
+                  <span className="text-slate-500 font-mono text-[11px]" suppressHydrationWarning>
+                    • Controllato alle {new Date(lastChecked).toLocaleTimeString()}
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* Action buttons */}
+          <div className="flex flex-wrap items-center gap-3 pt-2 lg:pt-0">
+            {/* Always provide access to Diagnostics */}
+            {onOpenDiagnostics && (
+              <button
+                onClick={onOpenDiagnostics}
+                title="Esegui diagnostica di rete verso Proxmox"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition"
+              >
+                <Wrench className="w-3.5 h-3.5 text-orange-400" />
+                <span>Diagnostica Rete</span>
+              </button>
+            )}
+
+            {isAuthenticated ? (
+              <>
+                {!online ? (
+                  <button
+                    onClick={onOpenWolModal}
+                    disabled={isWolInProgress}
+                    className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-semibold text-sm shadow-lg shadow-orange-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                  >
+                    <Radio className={`w-4 h-4 ${isWolInProgress ? 'animate-spin' : ''}`} />
+                    <span>{isWolInProgress ? 'Invio Pacchetto WoL...' : 'Accendi Server (Wake-on-LAN)'}</span>
+                  </button>
+                ) : (
+                  <>
+                    {onOpenNodeDetails && (
+                      <button
+                        onClick={onOpenNodeDetails}
+                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium transition"
+                      >
+                        <Layers className="w-4 h-4 text-orange-400" />
+                        <span>Dettagli Nodo</span>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+                    )}
+
+                    <button
+                      onClick={onOpenShutdownModal}
+                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600/10 hover:bg-rose-600/20 border border-rose-500/40 text-rose-300 hover:text-rose-200 font-semibold text-sm transition"
+                    >
+                      <Power className="w-4 h-4 text-rose-400" />
+                      <span>Arresto Remoto (ACPI)</span>
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-400">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Esegui il login per accendere o arrestare il nodo.</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Technical Network Details Chips (Rendered with fallbacks if empty) */}
+        <div className="mt-5 pt-4 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
+            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">IP Proxmox API</span>
+            <span className="font-mono text-slate-200 font-medium">{hostIp ? `${hostIp}:8006` : 'Non rilevato'}</span>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
+            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">MAC Fisico (WoL)</span>
+            <span className="font-mono text-orange-400 font-medium">{macAddress || 'Configurato su server'}</span>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
+            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">Subnet Broadcast</span>
+            <span className="font-mono text-slate-200 font-medium">{broadcastIp || '255.255.255.255'}</span>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
+            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">Docker Network</span>
+            <span className="font-mono text-emerald-400 font-medium">bridge (Direct WoL)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

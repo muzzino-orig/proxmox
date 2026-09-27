@@ -1,0 +1,430 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Header } from '@/components/Header';
+import { ServerStatusBar } from '@/components/ServerStatusBar';
+import { LoginCard } from '@/components/LoginCard';
+import { VMList } from '@/components/VMList';
+import { WoLConfirmationModal } from '@/components/WoLConfirmationModal';
+import { ShutdownConfirmationModal } from '@/components/ShutdownConfirmationModal';
+import { NodeDetailsModal } from '@/components/NodeDetailsModal';
+import { DiagnosticsModal } from '@/components/DiagnosticsModal';
+import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
+
+const POLL_INTERVAL_SECONDS = 5;
+
+export default function HomePage() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
+
+  // Server state
+  const [publicStatus, setPublicStatus] = useState<ProxmoxPublicStatus>({
+    online: false,
+    host: '',
+    port: 8006,
+    node: 'proxmox',
+    latencyMs: null,
+    lastChecked: null as any,
+    statusMessage: 'Inizializzazione controllo rete...',
+    isSimulated: false,
+  });
+
+  const [macAddress, setMacAddress] = useState<string>('');
+  const [broadcastAddress, setBroadcastAddress] = useState<string>('');
+
+  // VM & Node stats
+  const [vms, setVms] = useState<ProxmoxVM[]>([]);
+  const [nodeStats, setNodeStats] = useState<ProxmoxNodeStatus | null>(null);
+  const [isLoadingVms, setIsLoadingVms] = useState<boolean>(false);
+  const [vmError, setVmError] = useState<string | null>(null);
+
+  // Polling state
+  const [isPollingActive, setIsPollingActive] = useState<boolean>(true);
+  const [secondsUntilNextPoll, setSecondsUntilNextPoll] = useState<number>(POLL_INTERVAL_SECONDS);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+
+  // Modals & Action progress
+  const [isWolModalOpen, setIsWolModalOpen] = useState<boolean>(false);
+  const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
+  const [isNodeDetailsModalOpen, setIsNodeDetailsModalOpen] = useState<boolean>(false);
+  const [isDiagnosticsModalOpen, setIsDiagnosticsModalOpen] = useState<boolean>(false);
+  const [diagnosticsInitialTab, setDiagnosticsInitialTab] = useState<'logs' | 'test'>('logs');
+  const [isWolInProgress, setIsWolInProgress] = useState<boolean>(false);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Refs for tracking timer
+  const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // 1. Initial Authentication Check
+  const checkAuth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/me');
+      if (res.ok) {
+        const data = await res.json();
+        setIsAuthenticated(true);
+        setUserEmail(data.user?.email || 'admin');
+      } else {
+        setIsAuthenticated(false);
+        setUserEmail(null);
+      }
+    } catch {
+      setIsAuthenticated(false);
+      setUserEmail(null);
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  // 2. Fetch Public Proxmox Status
+  const fetchPublicStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/proxmox/public-status');
+      if (res.ok) {
+        const data = await res.json();
+        setPublicStatus(data);
+        if (data.macAddress) setMacAddress(data.macAddress);
+        if (data.broadcastAddress) setBroadcastAddress(data.broadcastAddress);
+        return data.online;
+      }
+    } catch (err: any) {
+      setPublicStatus((prev) => ({
+        ...prev,
+        online: false,
+        lastChecked: new Date().toISOString(),
+        statusMessage: `Errore di rete: ${err.message}`,
+      }));
+    }
+    return false;
+  }, []);
+
+  // 3. Fetch VMs & Node Stats (Protected, only when online and authenticated)
+  const fetchWorkloads = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setIsLoadingVms(true);
+
+    try {
+      const [vmsRes, nodeRes] = await Promise.all([
+        fetch('/api/proxmox/vms'),
+        fetch('/api/proxmox/node-stats'),
+      ]);
+
+      if (vmsRes.ok) {
+        const vmsData = await vmsRes.json();
+        setVms(vmsData.vms || []);
+        setVmError(null);
+        if (vmsData.discoveredNode && vmsData.discoveredNode !== publicStatus.node) {
+          setPublicStatus((prev) => ({ ...prev, node: vmsData.discoveredNode }));
+        }
+      } else {
+        const errJson = await vmsRes.json().catch(() => ({}));
+        const msg = errJson.error || errJson.details || `Errore lettura VM (HTTP ${vmsRes.status})`;
+        setVmError(msg);
+      }
+
+      if (nodeRes.ok) {
+        const nodeData = await nodeRes.json();
+        setNodeStats(nodeData);
+      }
+    } catch (err: any) {
+      setVmError(`Errore di rete durante interrogazione carichi di lavoro: ${err.message}`);
+    } finally {
+      setIsLoadingVms(false);
+    }
+  }, [isAuthenticated, publicStatus.node]);
+
+  // Master refresh orchestrator
+  const performRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    const isOnline = await fetchPublicStatus();
+    if (isOnline && isAuthenticated) {
+      await fetchWorkloads();
+    }
+    setIsRefreshing(false);
+    setSecondsUntilNextPoll(POLL_INTERVAL_SECONDS);
+  }, [fetchPublicStatus, fetchWorkloads, isAuthenticated]);
+
+  // Initial load
+  useEffect(() => {
+    checkAuth();
+    fetchPublicStatus();
+  }, [checkAuth, fetchPublicStatus]);
+
+  // When auth changes or status becomes online, fetch workloads
+  useEffect(() => {
+    if (isAuthenticated && publicStatus.online) {
+      fetchWorkloads();
+    }
+  }, [isAuthenticated, publicStatus.online, fetchWorkloads]);
+
+  // 5-second Interval Polling Loop
+  useEffect(() => {
+    if (!isPollingActive) return;
+
+    countdownTimerRef.current = setInterval(() => {
+      setSecondsUntilNextPoll((prev) => {
+        if (prev <= 1) {
+          performRefresh();
+          return POLL_INTERVAL_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (countdownTimerRef.current) {
+        clearInterval(countdownTimerRef.current);
+      }
+    };
+  }, [isPollingActive, performRefresh]);
+
+  // Handle Logout
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      setIsAuthenticated(false);
+      setUserEmail(null);
+      setVms([]);
+      setNodeStats(null);
+      setVmError(null);
+      setMacAddress('');
+      setBroadcastAddress('');
+      setPublicStatus((prev) => ({ ...prev, host: '' }));
+      showNotification('success', 'Sessione terminata con successo.');
+    } catch {
+      setIsAuthenticated(false);
+    }
+  };
+
+  // Handle Login Success
+  const handleLoginSuccess = (email: string) => {
+    setIsAuthenticated(true);
+    setUserEmail(email);
+    showNotification('success', 'Accesso effettuato con successo!');
+    performRefresh();
+  };
+
+  // Handle Wake-on-LAN dispatch
+  const handleSendWoL = async () => {
+    setIsWolInProgress(true);
+    showNotification('success', `Magic Packet WoL inviato a ${macAddress}. Il server si sta avviando...`);
+
+    try {
+      const res = await fetch('/api/proxmox/wol', { method: 'POST' });
+      const data = await res.json();
+
+      if (res.ok) {
+        showNotification('success', data.message || 'Pacchetto WoL trasmesso alla rete LAN!');
+        // Trigger fast polling to detect boot
+        performRefresh();
+      } else {
+        showNotification('error', data.error || 'Invio Wake-on-LAN fallito');
+        setIsWolInProgress(false);
+      }
+    } catch (err: any) {
+      showNotification('error', `Errore WoL: ${err.message}`);
+      setIsWolInProgress(false);
+    }
+  };
+
+  // Handle ACPI Shutdown dispatch
+  const handleShutdownNode = async () => {
+    try {
+      const res = await fetch('/api/proxmox/shutdown', { method: 'POST' });
+      const data = await res.json();
+
+      if (res.ok) {
+        showNotification('success', data.message || 'Segnale di arresto inviato a Proxmox!');
+        performRefresh();
+      } else {
+        showNotification('error', data.error || 'Impossibile inviare comando di arresto');
+      }
+    } catch (err: any) {
+      showNotification('error', `Errore spegnimento: ${err.message}`);
+    }
+  };
+
+  // Reset WoL progress once server is verified online
+  useEffect(() => {
+    if (publicStatus.online && isWolInProgress) {
+      setIsWolInProgress(false);
+      showNotification('success', 'Il server Proxmox è ora ONLINE e pronto all\'uso!');
+    }
+  }, [publicStatus.online, isWolInProgress]);
+
+  const showNotification = (type: 'success' | 'error', message: string) => {
+    setNotification({ type, message });
+    setTimeout(() => {
+      setNotification((curr) => (curr?.message === message ? null : curr));
+    }, 6000);
+  };
+
+  const openDiagnosticsWithTab = (tab: 'logs' | 'test') => {
+    setDiagnosticsInitialTab(tab);
+    setIsDiagnosticsModalOpen(true);
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400 space-y-4">
+        <div className="w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+        <span className="text-sm font-mono tracking-tight">Caricamento Proxmox Control Center...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Top Application Header */}
+      <Header
+        serverOnline={publicStatus.online}
+        userEmail={userEmail}
+        hostIp={publicStatus.host}
+        isPollingActive={isPollingActive}
+        secondsUntilNextPoll={secondsUntilNextPoll}
+        onTogglePolling={() => setIsPollingActive((prev) => !prev)}
+        onManualRefresh={performRefresh}
+        isRefreshing={isRefreshing}
+        onLogout={handleLogout}
+        isSimulated={publicStatus.isSimulated}
+        onOpenDiagnostics={() => openDiagnosticsWithTab('logs')}
+        hasError={Boolean(vmError)}
+      />
+
+      {/* Action Notification Toast Banner */}
+      {notification && (
+        <div
+          className={`max-w-7xl mx-auto mt-4 px-4 py-3 rounded-2xl border text-sm flex items-center gap-3 transition-all animate-in fade-in slide-in-from-top-2 ${
+            notification.type === 'success'
+              ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              notification.type === 'success' ? 'bg-emerald-400' : 'bg-rose-400'
+            }`}
+          />
+          <span>{notification.message}</span>
+        </div>
+      )}
+
+      {/* Main Content Viewport */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Real-time Server Power & Connectivity Bar (Always visible before & after login!) */}
+        <ServerStatusBar
+          online={publicStatus.online}
+          latencyMs={publicStatus.latencyMs}
+          lastChecked={publicStatus.lastChecked}
+          statusMessage={publicStatus.statusMessage}
+          uptimeSeconds={nodeStats?.uptime}
+          nodeName={publicStatus.node}
+          hostIp={publicStatus.host}
+          macAddress={macAddress}
+          broadcastIp={broadcastAddress}
+          isAuthenticated={isAuthenticated}
+          isWolInProgress={isWolInProgress}
+          onOpenWolModal={() => setIsWolModalOpen(true)}
+          onOpenShutdownModal={() => setIsShutdownModalOpen(true)}
+          onOpenNodeDetails={() => setIsNodeDetailsModalOpen(true)}
+          onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
+        />
+
+        {/* View Switching: Login Screen VS Authenticated Dashboard */}
+        {!isAuthenticated ? (
+          <div className="py-6 sm:py-10">
+            <LoginCard
+              onSuccess={handleLoginSuccess}
+              isSimulated={publicStatus.isSimulated}
+            />
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Header VM Section */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-800">
+              <div>
+                <h3 className="text-xl font-bold text-white tracking-tight">
+                  Macchine Virtuali & Container
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Ispezione in tempo reale dello stato delle VM caricate sul nodo {publicStatus.node}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => openDiagnosticsWithTab('logs')}
+                  className="text-xs text-slate-400 hover:text-orange-400 transition flex items-center gap-1.5"
+                >
+                  <span>Console Log</span>
+                </button>
+                <div className="text-xs font-mono text-slate-400 flex items-center gap-2">
+                  <span>Polling:</span>
+                  <span className="font-semibold text-orange-400">ogni 5s</span>
+                </div>
+              </div>
+            </div>
+
+            {/* List of Virtual Machines (Read-Only) */}
+            <VMList
+              vms={vms}
+              isLoading={isLoadingVms}
+              serverOnline={publicStatus.online}
+              errorMessage={vmError}
+              onRefresh={performRefresh}
+              onOpenDiagnostics={() => openDiagnosticsWithTab('logs')}
+            />
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <WoLConfirmationModal
+        isOpen={isWolModalOpen}
+        onClose={() => setIsWolModalOpen(false)}
+        onConfirm={handleSendWoL}
+        macAddress={macAddress}
+        hostIp={publicStatus.host}
+        broadcastIp={broadcastAddress}
+      />
+
+      <ShutdownConfirmationModal
+        isOpen={isShutdownModalOpen}
+        onClose={() => setIsShutdownModalOpen(false)}
+        onConfirm={handleShutdownNode}
+        nodeName={publicStatus.node}
+        hostIp={publicStatus.host}
+      />
+
+      <NodeDetailsModal
+        isOpen={isNodeDetailsModalOpen}
+        onClose={() => setIsNodeDetailsModalOpen(false)}
+        nodeStats={nodeStats}
+      />
+
+      <DiagnosticsModal
+        key={`${diagnosticsInitialTab}-${isDiagnosticsModalOpen}`}
+        isOpen={isDiagnosticsModalOpen}
+        onClose={() => setIsDiagnosticsModalOpen(false)}
+        defaultHost={publicStatus.host}
+        initialTab={diagnosticsInitialTab}
+      />
+
+      {/* Footer */}
+      <footer className="border-t border-slate-900 bg-slate-950 py-6 text-center text-xs text-slate-500">
+        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <p>
+            Proxmox Control Center • Architettura Unraid Enterprise v4.12 Hardened (Porta 3008)
+          </p>
+          <p className="font-mono text-[11px] text-slate-600">
+            {isAuthenticated && publicStatus.host ? (
+              <>Node: {publicStatus.node} ({publicStatus.host}:8006)</>
+            ) : (
+              <>Node: {publicStatus.node}</>
+            )}
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}
