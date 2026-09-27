@@ -1,7 +1,7 @@
 services:
   web_app:
     container_name: proxmox_manager_web
-    image: ghcr.io/Muzzino-orig/proxmox:latest
+    image: ghcr.io/muzzino-orig/proxmox:latest
     ports:
       - "3008:3000"
     env_file:

@@ -110,11 +110,11 @@ const httpsAgent = new https.Agent({
   timeout: 8000,
 });
 
-// Simulated state for preview/cloud environment when RFC1918 LAN is unreachable
+// Simulated state for preview/cloud environment when RFC1918 LAN is unreachable (v4.16 Graceful Sandbox Degradation)
 let simulatedServerState = {
-  isPoweredOn: false,
-  bootStartedAt: 0,
-  lanUnreachable: !process.env.PROXMOX_HOST,
+  isPoweredOn: true, // Default to true in Preview for instant rich visual Vibe Coding experience!
+  bootStartedAt: Date.now() - 14200 * 1000,
+  lanUnreachable: !process.env.PROXMOX_HOST || process.env.PROXMOX_HOST === 'x.x.x.x' || process.env.PROXMOX_HOST.includes('x'),
 };
 
 function getBaseHost(): string {
@@ -705,6 +705,34 @@ export async function getProxmoxVMs(): Promise<{
             disk: 16106127360,
             maxdisk: 34359738368,
             uptime: 14100,
+            type: 'qemu',
+            node: env.PROXMOX_NODE,
+          },
+          {
+            vmid: 103,
+            name: 'Pi-Hole-DNS',
+            status: 'running',
+            cpu: 0.02,
+            cpus: 1,
+            mem: 536870912,
+            maxmem: 1073741824,
+            disk: 2147483648,
+            maxdisk: 8589934592,
+            uptime: 28400,
+            type: 'lxc',
+            node: env.PROXMOX_NODE,
+          },
+          {
+            vmid: 104,
+            name: 'Windows-11-Dev',
+            status: 'stopped',
+            cpu: 0,
+            cpus: 6,
+            mem: 0,
+            maxmem: 17179869184,
+            disk: 0,
+            maxdisk: 137438953472,
+            uptime: 0,
             type: 'qemu',
             node: env.PROXMOX_NODE,
           },
