@@ -1,19 +1,21 @@
-# AI Context Blueprint — Proxmox Control Center (v4.17 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.0 Enterprise Hardened)
 
 ## 1. Project Overview & Role
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v4.17 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.0 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on port `3008:3000`.
+- **English-Only Standard:** In accordance with v5.0 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Dockerfile Micro-Footprint Multi-Stage Pattern (v4.17)
+## 2. Dockerfile Micro-Footprint Multi-Stage Pattern (v5.0)
 - **Stage 1 (Deps):** Base `node:lts-alpine`. Runs `npm install --omit=dev --no-fund --no-audit` isolating solely production packages.
-- **Stage 2 (Builder):** Base `node:lts-alpine`. Runs full `npm install` and compiles Next.js standalone output (`npm run build`).
+- **Stage 2 (Builder):** Base `node:lts-alpine`. Runs full `npm install` and compiles Next.js standalone output (`npm run build`). Ensures `/app/public` exists before copying.
 - **Stage 3 (Runner):** Base `node:lts-alpine`.
   - **Standalone Scripting Rule:** Copies `node_modules` strictly from Stage 1 (`COPY --from=deps /app/node_modules ./node_modules`), entirely excluding TypeScript, Tailwind compiler, and devDependencies from the production image.
   - **Drizzle Context Rule:** Copies `src/` and SQL migrations (`drizzle/`) from Stage 2 (`builder`) to enable standalone script and migration execution.
   - **Minimal Attack Surface:** Eliminates unused binaries, CLI tools, and development artifacts in production.
+  - **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden. Native packages authorized via `"allowScripts"` in `package.json`.
 
 ## 3. CI/CD & Cloud Build with Advanced Caching
 - **Cloud Buildx Caching:** `.github/workflows/docker-publish.yml` includes `docker/setup-buildx-action@v3` and `docker/build-push-action@v6` with GitHub Actions caching (`cache-from: type=gha`, `cache-to: type=gha,mode=max`) to drastically reduce cloud build times.
@@ -38,8 +40,12 @@
   3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
   4. `node server.js` (Next.js Standalone Runner)
 
-## 6. Proxmox VE Integration & Performance
+## 6. Proxmox VE Integration & Resolution of HTTP 501
 - **Fast Probe Connectivity:** `checkProxmoxPublicStatus()` probes `GET /` to verify server reachability in 2–8ms, avoiding the 3000ms anti-bruteforce delay of unauthenticated `/api2/json/version`.
+- **Proxmox pveproxy HTTP 501 Resolution:**
+  - *Root Cause:* Node.js `https.request` defaults to chunked transfer encoding (`Transfer-Encoding: chunked`) when sending request bodies without an explicit `Content-Length` header. The Perl AnyEvent::HTTPD server inside Proxmox's `pveproxy` does not implement chunked request parsing and explicitly responds with `HTTP 501 Not Implemented`.
+  - *Fix:* `proxmoxFetch` now strictly computes `Content-Length: Buffer.byteLength(body, 'utf-8')` for all POST/PUT requests and sends `Content-Length: 0` for bodyless POST/PUT requests.
+  - *Outcome:* Seamless authentication with `/access/ticket`, reliable node shutdown, and immediate cluster/VM resource queries across both production and diagnostic flows.
 - **Dual Authentication Support:**
   - Ticket Session: `POST /access/ticket` with automated `@pam` realm suffix.
   - API Token: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` automatically detected when user contains `!`.

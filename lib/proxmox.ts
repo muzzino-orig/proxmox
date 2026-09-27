@@ -168,8 +168,23 @@ export async function proxmoxFetch(
     : `/api2/json${path.startsWith('/') ? path : `/${path}`}`;
 
   const timeoutMs = options.timeoutMs ?? 7000;
-  const method = options.method || 'GET';
+  const method = (options.method || 'GET').toUpperCase();
   const startTime = Date.now();
+
+  const bodyBuffer = options.body ? Buffer.from(options.body, 'utf-8') : null;
+  const headers: Record<string, string | number> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    ...options.headers,
+  };
+
+  // Critical fix for Proxmox VE pveproxy:
+  // pveproxy returns HTTP 501 Not Implemented if Content-Length is missing on POST/PUT requests
+  // because its internal HTTP parser does not support chunked transfer encoding (Transfer-Encoding: chunked)
+  if (bodyBuffer) {
+    headers['Content-Length'] = bodyBuffer.length;
+  } else if (method === 'POST' || method === 'PUT') {
+    headers['Content-Length'] = 0;
+  }
 
   return new Promise((resolve, reject) => {
     try {
@@ -183,10 +198,7 @@ export async function proxmoxFetch(
           family: 4, // Enforce IPv4 to avoid AAAA/IPv6 resolution delays on LAN
           rejectUnauthorized: !env.PROXMOX_SSL_INSECURE,
           timeout: timeoutMs,
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            ...options.headers,
-          },
+          headers,
         },
         (res) => {
           let rawData = '';
@@ -228,7 +240,7 @@ export async function proxmoxFetch(
 
       req.on('timeout', () => {
         const durationMs = Date.now() - startTime;
-        req.destroy(new Error(`Timeout di ${timeoutMs}ms verso Proxmox ${host}:${port}`));
+        req.destroy(new Error(`Timeout of ${timeoutMs}ms reaching Proxmox ${host}:${port}`));
         if (!options.skipLog) {
           addProxmoxLog({
             category: options.logCategory || 'CONNECTIVITY',
@@ -236,7 +248,7 @@ export async function proxmoxFetch(
             action: `${method} ${normalizedPath}`,
             endpoint: normalizedPath,
             durationMs,
-            error: `Timeout di rete (${timeoutMs}ms) verso ${host}:${port}`,
+            error: `Network timeout (${timeoutMs}ms) to ${host}:${port}`,
           });
         }
       });
@@ -256,8 +268,8 @@ export async function proxmoxFetch(
         reject(err);
       });
 
-      if (options.body) {
-        req.write(options.body);
+      if (bodyBuffer) {
+        req.write(bodyBuffer);
       }
       req.end();
     } catch (err: any) {
@@ -312,7 +324,7 @@ export async function getProxmoxTicket(): Promise<{ ticket: string; csrfToken: s
   addProxmoxLog({
     category: 'AUTH',
     level: 'info',
-    action: `Richiesta ticket di sessione per utente "${username}"`,
+    action: `Session ticket request for user "${username}"`,
     endpoint: '/api2/json/access/ticket',
   });
 
@@ -324,17 +336,23 @@ export async function getProxmoxTicket(): Promise<{ ticket: string; csrfToken: s
   });
 
   if (res.status !== 200 || !res.data?.data?.ticket) {
-    const errorDetails = res.data?.message || (res.status === 401 ? 'Credenziali non valide o realm errato' : `HTTP ${res.status}`);
+    const errorDetails =
+      res.data?.message ||
+      (res.status === 401
+        ? 'Invalid credentials or wrong realm (use user@pam)'
+        : res.status === 501
+        ? 'HTTP 501 Not Implemented'
+        : `HTTP ${res.status}`);
     addProxmoxLog({
       category: 'AUTH',
       level: 'error',
-      action: 'Autenticazione Proxmox fallita',
+      action: 'Proxmox authentication failed',
       endpoint: '/api2/json/access/ticket',
       httpStatus: res.status,
       error: errorDetails,
-      details: `Verifica che PROXMOX_USER (${username}) e PROXMOX_PASSWORD siano corretti. Se usi un API Token, usa il formato utente@realm!tokenid.`,
+      details: `Verify PROXMOX_USER (${username}) and PROXMOX_PASSWORD. For API tokens, format as user@realm!tokenid.`,
     });
-    throw new Error(`Autenticazione Proxmox fallita (HTTP ${res.status}): ${errorDetails}`);
+    throw new Error(`Proxmox authentication failed (HTTP ${res.status}): ${errorDetails}`);
   }
 
   const { ticket, CSRFPreventionToken } = res.data.data;
@@ -347,7 +365,7 @@ export async function getProxmoxTicket(): Promise<{ ticket: string; csrfToken: s
   addProxmoxLog({
     category: 'AUTH',
     level: 'success',
-    action: `Sessione Proxmox autenticata con successo per "${username}"`,
+    action: `Proxmox session authenticated successfully for "${username}"`,
     endpoint: '/api2/json/access/ticket',
     httpStatus: 200,
   });
