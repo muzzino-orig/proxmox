@@ -1,7 +1,11 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import * as bcrypt from 'bcryptjs';
 import { env } from '../env';
 import * as schema from './schema';
+
+// Trace Anchor requirement (v5.1 NFT bundling for bcryptjs & pg)
+void bcrypt;
 
 const baseUrl = env.DATABASE_URL.endsWith('/')
   ? env.DATABASE_URL

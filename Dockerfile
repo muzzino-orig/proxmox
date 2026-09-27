@@ -1,37 +1,26 @@
 # ==============================================================================
-# STAGE 1: Production Dependencies Isolator (Micro-Footprint v4.17)
-# Isolates ONLY production packages to eliminate devDependencies attack surface
-# ==============================================================================
-FROM node:lts-alpine AS deps
-WORKDIR /app
-
-# Install production dependencies with strict anti-crash rules
-COPY package.json package-lock.json* ./
-RUN npm install --omit=dev --no-fund --no-audit
-
-# ==============================================================================
-# STAGE 2: Cloud Builder (Secretless Next.js Standalone Build)
-# Installs complete devDependencies to compile Next.js, Tailwind and TypeScript
+# STAGE 1: Cloud Builder (Secretless Next.js Standalone Build)
+# Compiles Next.js with standalone output & Node File Trace (NFT)
 # ==============================================================================
 FROM node:lts-alpine AS builder
 WORKDIR /app
 
-# Full dependency install for the build phase
+# Install all dependencies required for the Next.js compilation
 COPY package.json package-lock.json* ./
 RUN npm install --no-fund --no-audit
 
-# Prevent crash by ensuring public directory exists prior to copy
+# Ensure public folder exists before copy
 RUN mkdir -p /app/public
 COPY . .
 
-# Run build to produce standalone output
+# Run standalone build
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 RUN npm run build
 
 # ==============================================================================
-# STAGE 3: Hardened Production Runner (Micro-Footprint)
-# Copies node_modules strictly from Stage 1 (deps) - Zero Dev Tools in Production
+# STAGE 2: Hardened Production Runner (Ultra-Minimalist Standalone & Non-Root)
+# Sub-100MB footprint leveraging Next.js Node File Trace (NFT) - Zero-Trust
 # ==============================================================================
 FROM node:lts-alpine AS runner
 WORKDIR /app
@@ -44,27 +33,30 @@ ENV HOSTNAME="0.0.0.0"
 # Install bash for entrypoint execution (Healthcheck is handled via native Node fetch)
 RUN apk add --no-cache bash
 
+# NON-ROOT SECURITY (CISO ALERT - v5.1): System group and user creation
+RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
+
 # Ensure public exists
 RUN mkdir -p /app/public
 
-# STANDALONE SCRIPTING RULE (v4.17): Copy node_modules EXCLUSIVELY from Stage 1 (Deps)
-COPY --from=deps /app/node_modules ./node_modules
+# TRACE ANCHOR PATTERN (ARCHITECT ALERT - v5.1):
+# DO NOT copy the massive node_modules folder from the builder.
+# Copy ONLY .next/standalone, .next/static, public, scripts, and src (for Drizzle Context).
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/src ./src
+COPY --from=builder --chown=nextjs:nodejs /app/drizzle ./drizzle
+COPY --from=builder --chown=nextjs:nodejs /app/drizzle.config.ts ./drizzle.config.ts
+COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
 
-# Copy built standalone Next.js server & static assets
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-
-# DRIZZLE CONTEXT RULE (v4.17): Copy src directory and migrations from Stage 2 (Builder)
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/drizzle ./drizzle
-COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
-COPY --from=builder /app/scripts ./scripts
-COPY --from=builder /app/package.json ./package.json
-
-# Copy entrypoint script and ensure execution permissions
+# Copy entrypoint script, ensure permissions and ownership
 COPY entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh && chown -R nextjs:nodejs /app
+
+# Switch to non-root user before running CMD
+USER nextjs
 
 EXPOSE 3000
 

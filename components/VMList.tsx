@@ -51,12 +51,13 @@ export function VMList({
     });
   }, [vms, searchTerm, statusFilter]);
 
-  // Aggregate metrics
+  // Aggregate metrics (calculated strictly for running VMs per v5.1 specification)
   const totalCount = vms.length;
-  const runningCount = vms.filter((v) => v.status === 'running').length;
+  const runningVms = useMemo(() => vms.filter((v) => v.status === 'running'), [vms]);
+  const runningCount = runningVms.length;
   const stoppedCount = vms.filter((v) => v.status === 'stopped').length;
-  const totalAllocatedRam = vms.reduce((acc, curr) => acc + (curr.maxmem || 0), 0);
-  const totalAllocatedCpus = vms.reduce((acc, curr) => acc + (curr.cpus || 1), 0);
+  const runningAllocatedRam = runningVms.reduce((acc, curr) => acc + (curr.maxmem || 0), 0);
+  const runningAllocatedCpus = runningVms.reduce((acc, curr) => acc + (curr.cpus || 1), 0);
 
   if (!serverOnline) {
     return (
@@ -155,16 +156,16 @@ export function VMList({
         <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
           <span className="text-xs text-slate-400 font-medium block">vCPU Allocate</span>
           <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-bold text-orange-400 font-mono">{totalAllocatedCpus}</span>
-            <span className="text-xs text-slate-500">core totali</span>
+            <span className="text-2xl font-bold text-orange-400 font-mono">{runningAllocatedCpus}</span>
+            <span className="text-xs text-slate-500">core attivi</span>
           </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
           <span className="text-xs text-slate-400 font-medium block">RAM Totale Assegnata</span>
           <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-bold text-cyan-400 font-mono">{formatBytes(totalAllocatedRam, 0)}</span>
-            <span className="text-xs text-slate-500">allocata</span>
+            <span className="text-2xl font-bold text-cyan-400 font-mono">{formatBytes(runningAllocatedRam, 0)}</span>
+            <span className="text-xs text-slate-500">in esecuzione</span>
           </div>
         </div>
       </div>
