@@ -4,7 +4,7 @@ import * as bcrypt from 'bcryptjs';
 import { env } from '../env';
 import * as schema from './schema';
 
-// Trace Anchor Sub-Module Retention Rule (v5.3 Enterprise Hardened)
+// Trace Anchor Sub-Module Retention Rule (v5.4 Enterprise Hardened)
 // Prevents NFT from pruning exact sub-modules needed by standalone scripts (migrate.js, seed-admin.js)
 import 'drizzle-orm/node-postgres/migrator';
 import 'pg';

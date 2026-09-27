@@ -1,5 +1,5 @@
 /**
- * Trace Anchor Pattern (v5.3 Ultra-Minimalist Footprint & Exact Sub-Module Retention)
+ * Trace Anchor Pattern (v5.4 Ultra-Minimalist Footprint & Exact Sub-Module Retention)
  * Explicitly imports critical runtime dependencies (pg, bcryptjs, drizzle-orm)
  * and exact sub-modules (drizzle-orm/node-postgres/migrator)
  * so the Next.js Node File Trace (NFT) engine bundles them into .next/standalone/node_modules

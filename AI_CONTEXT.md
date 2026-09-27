@@ -1,14 +1,14 @@
-# AI Context Blueprint — Proxmox Control Center (v5.3 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.4 Enterprise Hardened)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.3 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.4 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with v5.3 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **English-Only Standard:** In accordance with v5.4 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Docker Architecture: 2-Stage Trace Anchor & Non-Root Security (v5.3)
+## 2. Docker Architecture: 2-Stage Trace Anchor & Non-Root Security (v5.4)
 - **Ultra-Minimalist Footprint (<100MB):** Eliminates massive `node_modules` copying by leveraging Next.js Node File Trace (NFT).
 - **Stage 1 (Builder):**
   - Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
@@ -18,29 +18,35 @@
   - Base: `node:lts-alpine`.
   - **Zero-Trust Non-Root Security (CISO Alert):** Creates system group `nodejs` (GID 1001) and user `nextjs` (UID 1001). Drops root privileges by executing CMD under `USER nextjs`.
   - **Trace Anchor Pattern (Architect Alert):** Copies only `.next/standalone`, `.next/static`, `public`, `scripts`, `src`, and `drizzle`. Does NOT copy the builder's root `node_modules`.
-  - **NFT Sub-Module Retention Rule (v5.3 Hardened):** Exact sub-modules (`drizzle-orm/node-postgres/migrator`, `pg`, `bcryptjs`) are explicitly imported in `src/db/index.ts` and `src/db/db.ts` to prevent Next.js NFT from pruning them from `.next/standalone/node_modules`.
-  - **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden (all locks like `bun.lock` removed).
+  - **NFT Sub-Module Retention Rule:** Exact sub-modules (`drizzle-orm/node-postgres/migrator`, `pg`, `bcryptjs`) are explicitly imported in `src/db/index.ts` and `src/db/db.ts` to prevent Next.js NFT from pruning them from `.next/standalone/node_modules`.
+  - **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden.
   - **Entrypoint:** `entrypoint.sh` executes synchronously as `nextjs`:
     1. `node scripts/init-db.js` (DB Auto-Creation)
     2. `node scripts/migrate.js` (Native Migrations)
     3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
     4. `node server.js` (Next.js Standalone Runner)
 
-## 3. Universal PullOps Deployment Artifacts (v5.3)
+## 3. Universal PullOps & Automated Custom App Store (v5.4)
 - **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
   - Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
   - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
   - Native container healthcheck via Node fetch (`/api/health`).
-- **Artifact 2: `deployment/unraid-template.xml` (Native Unraid DockerMan GUI):**
-  - Direct integration with Unraid Docker Manager.
+- **Artifact 2: Dynamic Template `{PROJECT_NAME}.xml` (`proxmox.xml`):**
+  - Dynamically named `proxmox.xml` to prevent collision bugs in public Community Applications template repositories.
+  - Direct integration with Unraid Docker Manager and Community Applications store.
   - Exposes WebUI port `3008:3000`.
   - Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
-## 4. GitOps Cloud Pipeline & Caching
+## 4. GitOps Cloud Pipeline & Cross-Repository Publishing (v5.4)
 - **Workflow (`.github/workflows/docker-publish.yml`):**
-  - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
-  - GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
-  - Authentic push to `ghcr.io` via `secrets.GITHUB_TOKEN`.
+  - **TASK 1 (Cloud Image Build):**
+    - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
+    - Logs into `ghcr.io` using `secrets.GITHUB_TOKEN`.
+    - GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
+  - **TASK 2 (Cross-Repository Template Publishing):**
+    - Automatically publishes `proxmox.xml` to a dedicated public Unraid Community Applications store repository (e.g. `unraid-templates`).
+    - Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
+    - Ensures instant discovery and installation in the native Unraid GUI.
 
 ## 5. UI Resource Metrics & Operational Precision
 - **vCPU Allocate & RAM Totale Assegnata:**
