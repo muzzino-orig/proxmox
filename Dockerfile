@@ -1,26 +1,41 @@
 # ==============================================================================
-# STAGE 1: Cloud Builder (Secretless Next.js Standalone Build)
-# Compiles Next.js with standalone output & Node File Trace (NFT)
+# MASTER SYSTEM INSTRUCTIONS v5.5 (UNRAID ENTERPRISE HARDENED)
+# 3-STAGE DEPS INJECTION & NON-ROOT ZERO-TRUST DOCKERFILE
+# Guarantees standalone CLI scripts (Drizzle/pg/bcryptjs) resolve reliably
+# while maintaining a lean sub-150MB production footprint.
+# ==============================================================================
+
+# ==============================================================================
+# STAGE 1: Pristine Production Dependencies (deps)
+# Generates production-only node_modules without bloated dev-tools
+# ==============================================================================
+FROM node:lts-alpine AS deps
+WORKDIR /app
+
+COPY package.json package-lock.json* ./
+RUN npm install --omit=dev --no-fund --no-audit
+
+# ==============================================================================
+# STAGE 2: Cloud Builder (builder)
+# Compiles Next.js standalone application with full dependencies
 # ==============================================================================
 FROM node:lts-alpine AS builder
 WORKDIR /app
 
-# Install all dependencies required for the Next.js compilation
 COPY package.json package-lock.json* ./
 RUN npm install --no-fund --no-audit
 
-# Ensure public folder exists before copy
+# Ensure public folder exists before compilation
 RUN mkdir -p /app/public
 COPY . .
 
-# Run standalone build
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 RUN npm run build
 
 # ==============================================================================
-# STAGE 2: Hardened Production Runner (Ultra-Minimalist Standalone & Non-Root)
-# Sub-100MB footprint leveraging Next.js Node File Trace (NFT) - Zero-Trust
+# STAGE 3: Hardened Production Runner (runner)
+# Non-Root Zero-Trust environment with 3-Stage Deps Injection
 # ==============================================================================
 FROM node:lts-alpine AS runner
 WORKDIR /app
@@ -33,15 +48,13 @@ ENV HOSTNAME="0.0.0.0"
 # Install bash for entrypoint execution (Healthcheck is handled via native Node fetch)
 RUN apk add --no-cache bash
 
-# NON-ROOT SECURITY (CISO ALERT - v5.4): System group and user creation
+# NON-ROOT SECURITY (CISO ALERT - v5.5): System group and user creation
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
-# Ensure public exists
+# Ensure public folder exists
 RUN mkdir -p /app/public
 
-# TRACE ANCHOR PATTERN (ARCHITECT ALERT - v5.4):
-# DO NOT copy the massive node_modules folder from the builder.
-# Copy ONLY .next/standalone, .next/static, public, scripts, and src (for Drizzle Context).
+# 1. Copy Next.js standalone build and static assets from builder
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
@@ -51,11 +64,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/drizzle.config.ts ./drizzle.confi
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
 
-# Copy entrypoint script, ensure permissions and ownership
+# 2. 3-STAGE DEPS INJECTION (ARCHITECT ALERT - v5.5):
+# Copy clean production node_modules EXCLUSIVELY from the 'deps' stage.
+# This overrides Next.js NFT and guarantees bulletproof module resolution for scripts/migrate.js.
+COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
+
+# 3. Entrypoint setup with non-root ownership
 COPY entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh && chown -R nextjs:nodejs /app
 
-# Switch to non-root user before running CMD
+# Switch to non-root user before execution
 USER nextjs
 
 EXPOSE 3000

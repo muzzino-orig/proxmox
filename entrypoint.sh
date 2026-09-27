@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "🚀 [ENTRYPOINT] Booting Proxmox Control Center Container (v5.4 Enterprise Hardened)..."
+echo "🚀 [ENTRYPOINT] Booting Proxmox Control Center Container (v5.5 Enterprise Hardened)..."
 
 # 1. Database Auto-Provisioning (Connect to 'postgres' and CREATE DATABASE if absent)
 echo "📦 [ENTRYPOINT] Step 1/4: Checking database auto-provisioning..."

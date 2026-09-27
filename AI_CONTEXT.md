@@ -1,24 +1,27 @@
-# AI Context Blueprint — Proxmox Control Center (v5.4 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.5 Enterprise Hardened)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.4 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.5 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with v5.4 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **English-Only Standard:** In accordance with v5.5 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Docker Architecture: 2-Stage Trace Anchor & Non-Root Security (v5.4)
-- **Ultra-Minimalist Footprint (<100MB):** Eliminates massive `node_modules` copying by leveraging Next.js Node File Trace (NFT).
-- **Stage 1 (Builder):**
+## 2. Docker Architecture: 3-Stage Deps Injection & Non-Root Security (v5.5)
+- **Replaces Fragile Trace Anchor:** v5.5 completely eliminates the fragile "Trace Anchor" anti-pattern (vulnerable to aggressive tree-shaking and NFT module pruning) in favor of the bulletproof **3-Stage Deps Injection** architecture.
+- **Sub-150MB Footprint:** Delivers a lean production container with zero dev-dependencies bloat while guaranteeing standalone scripts resolve without failure.
+- **Stage 1 (deps):**
   - Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
-  - Installs complete dependencies and runs Next.js standalone build (`npm run build`).
+  - Executes `npm install --omit=dev --no-fund --no-audit` to generate a pristine, production-only `node_modules` directory.
+- **Stage 2 (builder):**
+  - Base: `node:lts-alpine`.
+  - Executes full `npm install` and compiles Next.js standalone application (`npm run build`).
   - Ensures `/app/public` exists prior to build.
-- **Stage 2 (Runner):**
+- **Stage 3 (runner):**
   - Base: `node:lts-alpine`.
   - **Zero-Trust Non-Root Security (CISO Alert):** Creates system group `nodejs` (GID 1001) and user `nextjs` (UID 1001). Drops root privileges by executing CMD under `USER nextjs`.
-  - **Trace Anchor Pattern (Architect Alert):** Copies only `.next/standalone`, `.next/static`, `public`, `scripts`, `src`, and `drizzle`. Does NOT copy the builder's root `node_modules`.
-  - **NFT Sub-Module Retention Rule:** Exact sub-modules (`drizzle-orm/node-postgres/migrator`, `pg`, `bcryptjs`) are explicitly imported in `src/db/index.ts` and `src/db/db.ts` to prevent Next.js NFT from pruning them from `.next/standalone/node_modules`.
+  - **3-Stage Deps Injection (Architect Alert):** Copies Next.js build artifacts (`.next/standalone`, `.next/static`, `public`, `scripts`, `src`, `drizzle`) from `builder`, and copies `node_modules` **EXCLUSIVELY from the `deps` stage**. This guarantees 100% reliable execution for `scripts/migrate.js`, `scripts/init-db.js`, and `scripts/seed-admin.js`.
   - **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden.
   - **Entrypoint:** `entrypoint.sh` executes synchronously as `nextjs`:
     1. `node scripts/init-db.js` (DB Auto-Creation)
@@ -26,7 +29,7 @@
     3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
     4. `node server.js` (Next.js Standalone Runner)
 
-## 3. Universal PullOps & Automated Custom App Store (v5.4)
+## 3. Universal PullOps & Automated Custom App Store (v5.5)
 - **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
   - Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
   - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
@@ -37,7 +40,7 @@
   - Exposes WebUI port `3008:3000`.
   - Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
-## 4. GitOps Cloud Pipeline & Cross-Repository Publishing (v5.4)
+## 4. GitOps Cloud Pipeline & Cross-Repository Publishing (v5.5)
 - **Workflow (`.github/workflows/docker-publish.yml`):**
   - **TASK 1 (Cloud Image Build):**
     - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.

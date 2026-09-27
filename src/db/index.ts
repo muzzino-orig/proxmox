@@ -1,15 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import * as bcrypt from 'bcryptjs';
 import { env } from '../env';
 import * as schema from './schema';
-
-// Trace Anchor Sub-Module Retention Rule (v5.4 Enterprise Hardened)
-// Prevents NFT from pruning exact sub-modules needed by standalone scripts (migrate.js, seed-admin.js)
-import 'drizzle-orm/node-postgres/migrator';
-import 'pg';
-import 'bcryptjs';
-void bcrypt;
 
 const baseUrl = env.DATABASE_URL.endsWith('/')
   ? env.DATABASE_URL
