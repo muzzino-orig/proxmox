@@ -1,14 +1,14 @@
-# AI Context Blueprint — Proxmox Control Center (v5.1 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.3 Enterprise Hardened)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.1 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.3 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with v5.1 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **English-Only Standard:** In accordance with v5.3 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Docker Architecture: 2-Stage Trace Anchor & Non-Root Security (v5.1)
+## 2. Docker Architecture: 2-Stage Trace Anchor & Non-Root Security (v5.3)
 - **Ultra-Minimalist Footprint (<100MB):** Eliminates massive `node_modules` copying by leveraging Next.js Node File Trace (NFT).
 - **Stage 1 (Builder):**
   - Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
@@ -17,35 +17,42 @@
 - **Stage 2 (Runner):**
   - Base: `node:lts-alpine`.
   - **Zero-Trust Non-Root Security (CISO Alert):** Creates system group `nodejs` (GID 1001) and user `nextjs` (UID 1001). Drops root privileges by executing CMD under `USER nextjs`.
-  - **Trace Anchor Pattern (Architect Alert):** Copies only `.next/standalone`, `.next/static`, `public`, `scripts`, `src`, and `drizzle`. Does NOT copy the builder's entire `node_modules`.
-  - **NFT Trace Anchors (`src/db/db.ts` & `src/db/index.ts`):** `pg`, `bcryptjs`, and `drizzle-orm` are explicitly imported in application source files so Next.js NFT bundles them into `.next/standalone/node_modules`.
+  - **Trace Anchor Pattern (Architect Alert):** Copies only `.next/standalone`, `.next/static`, `public`, `scripts`, `src`, and `drizzle`. Does NOT copy the builder's root `node_modules`.
+  - **NFT Sub-Module Retention Rule (v5.3 Hardened):** Exact sub-modules (`drizzle-orm/node-postgres/migrator`, `pg`, `bcryptjs`) are explicitly imported in `src/db/index.ts` and `src/db/db.ts` to prevent Next.js NFT from pruning them from `.next/standalone/node_modules`.
+  - **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden (all locks like `bun.lock` removed).
   - **Entrypoint:** `entrypoint.sh` executes synchronously as `nextjs`:
     1. `node scripts/init-db.js` (DB Auto-Creation)
     2. `node scripts/migrate.js` (Native Migrations)
     3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
     4. `node server.js` (Next.js Standalone Runner)
 
-## 3. GitOps Cloud Pipeline & Caching
+## 3. Universal PullOps Deployment Artifacts (v5.3)
+- **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
+  - Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
+  - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
+  - Native container healthcheck via Node fetch (`/api/health`).
+- **Artifact 2: `deployment/unraid-template.xml` (Native Unraid DockerMan GUI):**
+  - Direct integration with Unraid Docker Manager.
+  - Exposes WebUI port `3008:3000`.
+  - Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
+
+## 4. GitOps Cloud Pipeline & Caching
 - **Workflow (`.github/workflows/docker-publish.yml`):**
   - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
   - GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
   - Authentic push to `ghcr.io` via `secrets.GITHUB_TOKEN`.
-- **PullOps Execution (Unraid):**
-  - `docker-compose.yml` pulls pre-built image `ghcr.io/muzzino-orig/proxmox:latest`.
-  - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
-  - Native container healthcheck via Node fetch (`/api/health`).
 
-## 4. UI Resource Metrics (v5.1 Specification)
+## 5. UI Resource Metrics & Operational Precision
 - **vCPU Allocate & RAM Totale Assegnata:**
   - Calculated strictly across active virtual machines (`vm.status === 'running'`) rather than total provisioned capacity.
   - Ensures operational metrics match real-time active hardware load on the Proxmox host.
 
-## 5. Graceful Sandbox Degradation (Mock Repository Pattern)
+## 6. Graceful Sandbox Degradation (Mock Repository Pattern)
 - **AI Studio Preview DX:** In preview/development when the PostgreSQL database or local LAN Proxmox server is absent, API Routes and Server Actions gracefully bypass database failures.
 - **Mock DB Provider (`src/db/index.ts`):** Returns proxy-based mock queries with pre-seeded users and activity logs, preventing 500 runtime crashes.
 - **Mock Hardware & Workload State (`lib/proxmox.ts`):** Supplies 5 diverse mock virtual machines (QEMU & LXC, running and stopped) and node hardware metrics (64GB RAM, 500GB NVMe, CPU gauges) so the UI renders vibrant visual components immediately.
 
-## 6. Proxmox VE Integration & Resolution of HTTP 501
+## 7. Proxmox VE Integration & Resolution of HTTP 501
 - **Fast Probe Connectivity:** `checkProxmoxPublicStatus()` probes `GET /` to verify server reachability in 2–8ms, avoiding the 3000ms anti-bruteforce delay of unauthenticated `/api2/json/version`.
 - **Proxmox pveproxy HTTP 501 Fix:** Strict `Content-Length` header calculation in `proxmoxFetch` for all POST/PUT requests to prevent chunked transfer encoding (`Transfer-Encoding: chunked`) rejected by pveproxy.
 - **Dual Authentication Support:**
@@ -54,7 +61,7 @@
 - **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 - **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
 
-## 7. Security, Environment & PWA Compliance
+## 8. Security, Environment & PWA Compliance
 - **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 - **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
 - **PWA Compliance:** Valid manifest (`app/manifest.ts`), physical Service Worker (`public/sw.js`), and registration root (`components/SWRegister.tsx`).

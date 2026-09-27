@@ -33,13 +33,13 @@ ENV HOSTNAME="0.0.0.0"
 # Install bash for entrypoint execution (Healthcheck is handled via native Node fetch)
 RUN apk add --no-cache bash
 
-# NON-ROOT SECURITY (CISO ALERT - v5.1): System group and user creation
+# NON-ROOT SECURITY (CISO ALERT - v5.3): System group and user creation
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
 # Ensure public exists
 RUN mkdir -p /app/public
 
-# TRACE ANCHOR PATTERN (ARCHITECT ALERT - v5.1):
+# TRACE ANCHOR PATTERN (ARCHITECT ALERT - v5.3):
 # DO NOT copy the massive node_modules folder from the builder.
 # Copy ONLY .next/standalone, .next/static, public, scripts, and src (for Drizzle Context).
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public

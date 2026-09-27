@@ -4,7 +4,11 @@ import * as bcrypt from 'bcryptjs';
 import { env } from '../env';
 import * as schema from './schema';
 
-// Trace Anchor requirement (v5.1 NFT bundling for bcryptjs & pg)
+// Trace Anchor Sub-Module Retention Rule (v5.3 Enterprise Hardened)
+// Prevents NFT from pruning exact sub-modules needed by standalone scripts (migrate.js, seed-admin.js)
+import 'drizzle-orm/node-postgres/migrator';
+import 'pg';
+import 'bcryptjs';
 void bcrypt;
 
 const baseUrl = env.DATABASE_URL.endsWith('/')
