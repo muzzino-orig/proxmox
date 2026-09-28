@@ -28,7 +28,8 @@ interface ServerStatusBarProps {
   broadcastIp: string;
   isAuthenticated: boolean;
   isWolInProgress: boolean;
-  onOpenWolModal: () => void;
+  onTriggerWol?: () => void;
+  onOpenWolModal?: () => void;
   onOpenShutdownModal: () => void;
   onOpenNodeDetails?: () => void;
   onOpenDiagnostics?: () => void;
@@ -46,6 +47,7 @@ export function ServerStatusBar({
   broadcastIp,
   isAuthenticated,
   isWolInProgress,
+  onTriggerWol,
   onOpenWolModal,
   onOpenShutdownModal,
   onOpenNodeDetails,
@@ -163,8 +165,9 @@ export function ServerStatusBar({
               <>
                 {!online ? (
                   <button
-                    onClick={onOpenWolModal}
+                    onClick={onTriggerWol || onOpenWolModal}
                     disabled={isWolInProgress}
+                    title="Accendi immediatamente il server Proxmox inviando il Magic Packet WoL"
                     className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-semibold text-sm shadow-lg shadow-orange-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
                   >
                     <Radio className={`w-4 h-4 ${isWolInProgress ? 'animate-spin' : ''}`} />

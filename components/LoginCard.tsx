@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Lock, Mail, KeyRound, ArrowRight, ShieldCheck, AlertCircle, Info, Sparkles } from 'lucide-react';
+import { Lock, Mail, KeyRound, ArrowRight, AlertCircle } from 'lucide-react';
 
 interface LoginCardProps {
   onSuccess: (email: string) => void;
@@ -9,8 +9,8 @@ interface LoginCardProps {
 }
 
 export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
-  const [email, setEmail] = useState('aaa@aaa.it');
-  const [password, setPassword] = useState('12345678');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -38,11 +38,6 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleUseDemo = () => {
-    setEmail('aaa@aaa.it');
-    setPassword('12345678');
   };
 
   return (
@@ -119,28 +114,6 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
             )}
           </button>
         </form>
-
-        {/* Development zero-touch credentials helper */}
-        <div className="mt-6 pt-5 border-t border-slate-800/80">
-          <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-xs text-slate-400 flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold text-slate-300 block">Zero-Touch Provisioning</span>
-                <span className="text-[11px] text-slate-400 font-mono">
-                  Default Dev: <strong className="text-orange-400">aaa@aaa.it</strong> / <strong className="text-orange-400">12345678</strong>
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleUseDemo}
-              className="text-[11px] text-orange-400 hover:text-orange-300 font-medium underline shrink-0 mt-1"
-            >
-              Compila
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

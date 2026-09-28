@@ -5,7 +5,6 @@ import { Header } from '@/components/Header';
 import { ServerStatusBar } from '@/components/ServerStatusBar';
 import { LoginCard } from '@/components/LoginCard';
 import { VMList } from '@/components/VMList';
-import { WoLConfirmationModal } from '@/components/WoLConfirmationModal';
 import { ShutdownConfirmationModal } from '@/components/ShutdownConfirmationModal';
 import { NodeDetailsModal } from '@/components/NodeDetailsModal';
 import { DiagnosticsModal } from '@/components/DiagnosticsModal';
@@ -45,7 +44,6 @@ export default function HomePage() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   // Modals & Action progress
-  const [isWolModalOpen, setIsWolModalOpen] = useState<boolean>(false);
   const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
   const [isNodeDetailsModalOpen, setIsNodeDetailsModalOpen] = useState<boolean>(false);
   const [isDiagnosticsModalOpen, setIsDiagnosticsModalOpen] = useState<boolean>(false);
@@ -324,7 +322,7 @@ export default function HomePage() {
           broadcastIp={broadcastAddress}
           isAuthenticated={isAuthenticated}
           isWolInProgress={isWolInProgress}
-          onOpenWolModal={() => setIsWolModalOpen(true)}
+          onTriggerWol={handleSendWoL}
           onOpenShutdownModal={() => setIsShutdownModalOpen(true)}
           onOpenNodeDetails={() => setIsNodeDetailsModalOpen(true)}
           onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
@@ -379,15 +377,6 @@ export default function HomePage() {
       </main>
 
       {/* Modals */}
-      <WoLConfirmationModal
-        isOpen={isWolModalOpen}
-        onClose={() => setIsWolModalOpen(false)}
-        onConfirm={handleSendWoL}
-        macAddress={macAddress}
-        hostIp={publicStatus.host}
-        broadcastIp={broadcastAddress}
-      />
-
       <ShutdownConfirmationModal
         isOpen={isShutdownModalOpen}
         onClose={() => setIsShutdownModalOpen(false)}

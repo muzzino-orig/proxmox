@@ -69,6 +69,8 @@
   - API Token: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` automatically detected when user contains `!`.
 - **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 - **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
+- **Direct Wake-on-LAN (Instant Action):** The "Accendi Server (Wake-on-LAN)" button directly dispatches the UDP Magic Packet to the target server MAC without modal interruption, providing instant progress feedback, notification banner, and automatic post-boot polling.
+- **Clean Administrator Access:** Login view features a streamlined, credential-clean interface with development helper boxes removed.
 
 ## 8. Security, Environment & PWA Compliance
 - **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
