@@ -277,7 +277,7 @@ export default function HomePage() {
       <Header
         serverOnline={publicStatus.online}
         userEmail={userEmail}
-        hostIp={publicStatus.host}
+        hostIp={isAuthenticated ? publicStatus.host : undefined}
         isPollingActive={isPollingActive}
         secondsUntilNextPoll={secondsUntilNextPoll}
         onTogglePolling={() => setIsPollingActive((prev) => !prev)}
@@ -285,7 +285,7 @@ export default function HomePage() {
         isRefreshing={isRefreshing}
         onLogout={handleLogout}
         isSimulated={publicStatus.isSimulated}
-        onOpenDiagnostics={() => openDiagnosticsWithTab('logs')}
+        onOpenDiagnostics={isAuthenticated ? () => openDiagnosticsWithTab('logs') : undefined}
         hasError={Boolean(vmError)}
       />
 

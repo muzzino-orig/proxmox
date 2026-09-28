@@ -58,20 +58,16 @@ export function Header({
                 </span>
               )}
             </div>
-            <p
-              className="text-xs text-slate-400 font-mono hidden sm:flex items-center gap-2 truncate"
-              suppressHydrationWarning
-            >
-              {userEmail && hostIp ? (
-                <>
-                  <span>{hostIp}:8006</span>
-                  <span className="text-slate-600">•</span>
-                  <span>nodo: proxmox</span>
-                </>
-              ) : (
+            {userEmail && hostIp && (
+              <p
+                className="text-xs text-slate-400 font-mono hidden sm:flex items-center gap-2 truncate"
+                suppressHydrationWarning
+              >
+                <span>{hostIp}:8006</span>
+                <span className="text-slate-600">•</span>
                 <span>nodo: proxmox</span>
-              )}
-            </p>
+              </p>
+            )}
           </div>
         </div>
 

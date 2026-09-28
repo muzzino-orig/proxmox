@@ -53,6 +53,78 @@ export function ServerStatusBar({
   onOpenNodeDetails,
   onOpenDiagnostics,
 }: ServerStatusBarProps) {
+  // Unauthenticated view: minimal presence, strictly displaying only server on/off state
+  if (!isAuthenticated) {
+    return (
+      <div
+        className={`relative overflow-hidden rounded-2xl border transition-all duration-300 ${
+          online
+            ? 'bg-gradient-to-b from-slate-900/90 to-slate-950/90 border-emerald-500/30 shadow-lg shadow-emerald-950/20'
+            : isWolInProgress
+            ? 'bg-gradient-to-b from-slate-900/90 to-slate-950/90 border-orange-500/30 shadow-lg shadow-orange-950/20'
+            : 'bg-gradient-to-b from-slate-900/90 to-slate-950/90 border-slate-800 shadow-md'
+        }`}
+      >
+        {/* Top ambient glow bar */}
+        <div
+          className={`h-1.5 w-full ${
+            online
+              ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-600'
+              : isWolInProgress
+              ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 animate-pulse'
+              : 'bg-gradient-to-r from-rose-600 via-slate-600 to-rose-700'
+          }`}
+        />
+
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div
+              className={`p-3 rounded-2xl shrink-0 border ${
+                online
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  : isWolInProgress
+                  ? 'bg-orange-500/10 border-orange-500/30 text-orange-400 animate-pulse'
+                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+              }`}
+            >
+              <Power className="w-6 h-6" />
+            </div>
+
+            <div>
+              <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block mb-1">
+                Stato Server
+              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide ${
+                    online
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : isWolInProgress
+                      ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40 animate-pulse'
+                      : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      online
+                        ? 'bg-emerald-400 animate-ping'
+                        : isWolInProgress
+                        ? 'bg-orange-400 animate-ping'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                  <span className="text-sm font-bold">
+                    {online ? 'Server Acceso' : isWolInProgress ? 'Avvio in Corso (WoL)' : 'Server Spento'}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`relative overflow-hidden rounded-2xl border transition-all duration-300 ${
