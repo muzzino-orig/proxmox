@@ -53,41 +53,27 @@ export interface ProxmoxPublicStatus {
   discoveredNode?: string;
 }
 
-export interface ProxmoxLogEntry {
-  id: string;
-  timestamp: string;
-  level: 'info' | 'warn' | 'error' | 'success';
-  category: 'CONNECTIVITY' | 'AUTH' | 'VMS' | 'NODE' | 'WOL' | 'SHUTDOWN';
-  action: string;
-  endpoint?: string;
-  httpStatus?: number;
-  durationMs?: number;
-  details?: string;
-  error?: string;
+import {
+  addAppLog,
+  getAppLogs,
+  clearAppLogs,
+  AppLogEntry,
+  LOG_TTL_MS,
+} from './memoryLogger';
+
+// Proxmox VE Log Entry re-uses unified in-memory AppLogEntry (strictly RAM, max 1h TTL)
+export type ProxmoxLogEntry = AppLogEntry;
+
+export function addProxmoxLog(log: Omit<AppLogEntry, 'id' | 'timestamp' | 'timestampMs'> & { timestamp?: string }) {
+  return addAppLog(log);
 }
 
-// In-memory ring buffer for runtime diagnostic logs
-const MAX_LOG_ENTRIES = 120;
-const memoryLogs: ProxmoxLogEntry[] = [];
-
-export function addProxmoxLog(log: Omit<ProxmoxLogEntry, 'id' | 'timestamp'> & { timestamp?: string }) {
-  const entry: ProxmoxLogEntry = {
-    id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-    timestamp: log.timestamp || new Date().toISOString(),
-    ...log,
-  };
-  memoryLogs.unshift(entry);
-  if (memoryLogs.length > MAX_LOG_ENTRIES) {
-    memoryLogs.pop();
-  }
+export function getProxmoxLogs(): AppLogEntry[] {
+  return getAppLogs();
 }
 
-export function getProxmoxLogs(): ProxmoxLogEntry[] {
-  return [...memoryLogs];
-}
-
-export function clearProxmoxLogs() {
-  memoryLogs.length = 0;
+export function clearProxmoxLogs(): void {
+  clearAppLogs();
 }
 
 // In-memory token and node caching

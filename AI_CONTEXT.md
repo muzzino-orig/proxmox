@@ -70,7 +70,14 @@
 - **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 - **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
 - **Direct Wake-on-LAN (Instant Action):** The "Accendi Server (Wake-on-LAN)" button directly dispatches the UDP Magic Packet to the target server MAC without modal interruption, providing instant progress feedback, notification banner, and automatic post-boot polling.
-- **Clean Administrator Access & Strict Pre-Auth Privacy:**
+- **Clean Administrator Access, Lockout & Strict Pre-Auth Privacy:**
+  - **12-Hour Login Lockout Protection (Brute-Force Shield):**
+    - Triggers if **6 failed login attempts** occur within a **5-minute sliding window**.
+    - When active, username and password input is strictly locked (`disabled`) on both the frontend UI and the backend API (`HTTP 429 Too Many Requests`).
+    - The lockout lasts strictly for **12 hours** with a real-time countdown timer, and can ONLY be interrupted upon expiration or upon **container restart** (in-memory volatile state in Node.js process).
+  - **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):**
+    - All application logs (HTTP API calls, diagnostic tests, authentication events, WoL transmissions, remote shutdowns) are stored **strictly in RAM**. Absolutely zero disk writing (`no fs`, no database table writes).
+    - Hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**: Any log entry older than 1 hour is automatically purged upon append, retrieval, and via periodic interval.
   - **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento") without leaking IP addresses, MAC addresses, subnets, latencies, uptimes, node names, or internal diagnostics consoles.
   - **Post-Login Phase (Authenticated):** Unlocks the full operational dashboard with complete technical telemetry, active VM resource allocations, node hardware gauges, direct Wake-on-LAN, ACPI shutdown controls, and network diagnostics.
 

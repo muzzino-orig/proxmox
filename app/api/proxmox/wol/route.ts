@@ -3,8 +3,7 @@ import { getSession } from '@/lib/auth';
 import { sendWakeOnLan } from '@/lib/wol';
 import { simulateServerPowerOn } from '@/lib/proxmox';
 import { env } from '@/src/env';
-import { db } from '@/src/db';
-import { activityLogs } from '@/src/db/schema';
+import { addAppLog } from '@/lib/memoryLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,15 +25,14 @@ export async function POST() {
       simulateServerPowerOn();
     }
 
-    try {
-      await db.insert(activityLogs).values({
-        action: 'WOL_SENT',
-        details: `Magic Packet WoL inviato a ${env.PROXMOX_MAC_ADDRESS} (Broadcast: ${env.PROXMOX_WOL_BROADCAST}, IP: ${env.PROXMOX_HOST})`,
-        triggeredBy: session.email,
-      });
-    } catch {
-      // safe fallback if db logging offline
-    }
+    // In-memory log only (strictly RAM, max 1h TTL, no disk write)
+    addAppLog({
+      level: 'success',
+      category: 'WOL',
+      action: 'WOL_SENT',
+      details: `Magic Packet WoL inviato a ${env.PROXMOX_MAC_ADDRESS} (Broadcast: ${env.PROXMOX_WOL_BROADCAST}, IP: ${env.PROXMOX_HOST})`,
+      triggeredBy: session.email,
+    });
 
     return NextResponse.json({
       success: true,
@@ -43,6 +41,14 @@ export async function POST() {
     });
   } catch (error: any) {
     console.error('[API WOL] Error:', error);
+    addAppLog({
+      level: 'error',
+      category: 'WOL',
+      action: 'WOL_FAILED',
+      details: `Fallimento invio WoL a ${env.PROXMOX_MAC_ADDRESS}: ${error.message}`,
+      triggeredBy: session.email,
+      error: error.message,
+    });
     return NextResponse.json(
       { error: `Errore durante l'invio del pacchetto WoL: ${error.message}` },
       { status: 500 }

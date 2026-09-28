@@ -294,6 +294,9 @@ export function DiagnosticsModal({
                   >
                     VM & Workload
                   </button>
+                  <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    RAM Only (TTL 1h)
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-2">
