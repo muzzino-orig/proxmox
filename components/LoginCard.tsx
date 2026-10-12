@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Lock,
   Mail,
@@ -9,7 +9,7 @@ import {
   AlertCircle,
   ShieldAlert,
   Clock,
-  RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 
 interface LoginCardProps {
@@ -27,6 +27,8 @@ interface LockoutInfo {
   reason?: string | null;
 }
 
+const STORAGE_KEY = 'proxmox_auto_credentials';
+
 function formatRemainingTime(seconds: number): string {
   if (seconds <= 0) return 'Scaduto (in fase di sblocco)';
   const hours = Math.floor(seconds / 3600);
@@ -43,8 +45,13 @@ function formatRemainingTime(seconds: number): string {
 export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  // Flag per memorizzazione credenziali auto-accesso: di default DEVE essere selezionato (true)
+  const [rememberCredentials, setRememberCredentials] = useState<boolean>(true);
   const [loading, setLoading] = useState(false);
+  const [isAutoLoggingIn, setIsAutoLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const autoLoginAttemptedRef = useRef<boolean>(false);
 
   // 12-Hour / 6-attempt lockout state
   const [lockout, setLockout] = useState<LockoutInfo>({
@@ -56,18 +63,99 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
     maxAttempts: 6,
   });
 
-  // Query server for current lockout status on mount
+  const performLogin = useCallback(
+    async (loginEmail: string, loginPass: string, isAuto: boolean, remember: boolean) => {
+      setErrorMessage(null);
+      setLoading(true);
+      if (isAuto) setIsAutoLoggingIn(true);
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: loginEmail, password: loginPass, remember }),
+        });
+
+        const data = await res.json();
+
+        if (res.status === 429 || data.locked) {
+          // 12-hour lockout triggered or in effect
+          setLockout({
+            locked: true,
+            lockedUntil: data.lockedUntil || Date.now() + 12 * 60 * 60 * 1000,
+            remainingSeconds: data.remainingSeconds || 12 * 3600,
+            remainingHours: data.remainingHours || '12.0',
+            remainingAttempts: 0,
+            maxAttempts: 6,
+            reason: data.error,
+          });
+          setErrorMessage(
+            data.error ||
+              'Accesso bloccato per motivi di sicurezza: 6 tentativi falliti in 5 minuti. Riprova tra 12 ore o riavvia il container.'
+          );
+          return;
+        }
+
+        if (!res.ok) {
+          if (typeof data.remainingAttempts === 'number') {
+            setLockout((prev) => ({
+              ...prev,
+              remainingAttempts: data.remainingAttempts,
+            }));
+          }
+          if (isAuto) {
+            // Auto login failed with stored credentials - clear saved data to prevent repeated errors
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+            } catch {}
+          }
+          throw new Error(data.error || 'Credenziali non valide');
+        }
+
+        // Se il flag è selezionato (default), memorizza le credenziali per l'auto-accesso
+        if (remember) {
+          try {
+            localStorage.setItem(
+              STORAGE_KEY,
+              JSON.stringify({
+                email: loginEmail,
+                password: loginPass,
+                autoLogin: true,
+              })
+            );
+          } catch {}
+        } else {
+          // Se deselezionato, rimuovi eventuali credenziali precedentemente salvate
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch {}
+        }
+
+        onSuccess(data.user.email);
+      } catch (err: any) {
+        setErrorMessage(err.message || "Errore durante l'autenticazione");
+      } finally {
+        setLoading(false);
+        setIsAutoLoggingIn(false);
+      }
+    },
+    [onSuccess]
+  );
+
+  // Query server for current lockout status & check auto-credentials on mount
   useEffect(() => {
     let isMounted = true;
 
-    const fetchStatus = async () => {
+    const checkStatusAndAutoLogin = async () => {
+      let isServerLocked = false;
       try {
         const res = await fetch('/api/auth/login');
         if (res.ok) {
           const data = await res.json();
           if (isMounted) {
+            isServerLocked = Boolean(data.locked);
             setLockout({
-              locked: Boolean(data.locked),
+              locked: isServerLocked,
               lockedUntil: data.lockedUntil || null,
               remainingSeconds: data.remainingSeconds || 0,
               remainingHours: data.remainingHours || '0',
@@ -80,14 +168,34 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
       } catch {
         // Safe fallback
       }
+
+      // Check stored credentials for auto-access (if not locked)
+      if (!isServerLocked && !autoLoginAttemptedRef.current) {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const saved = JSON.parse(raw);
+            if (saved?.email && saved?.password && saved?.autoLogin) {
+              if (isMounted) {
+                setEmail(saved.email);
+                setPassword(saved.password);
+                setRememberCredentials(true);
+              }
+              autoLoginAttemptedRef.current = true;
+              // Esegui auto-accesso istantaneo
+              performLogin(saved.email, saved.password, true, true);
+            }
+          }
+        } catch {}
+      }
     };
 
-    fetchStatus();
+    checkStatusAndAutoLogin();
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [performLogin]);
 
   // Live countdown timer for active lockout
   useEffect(() => {
@@ -114,56 +222,10 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
     return () => clearInterval(timer);
   }, [lockout.locked, lockout.remainingSeconds]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (lockout.locked) return;
-
-    setErrorMessage(null);
-    setLoading(true);
-
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const data = await res.json();
-
-      if (res.status === 429 || data.locked) {
-        // 12-hour lockout triggered or in effect
-        setLockout({
-          locked: true,
-          lockedUntil: data.lockedUntil || Date.now() + 12 * 60 * 60 * 1000,
-          remainingSeconds: data.remainingSeconds || 12 * 3600,
-          remainingHours: data.remainingHours || '12.0',
-          remainingAttempts: 0,
-          maxAttempts: 6,
-          reason: data.error,
-        });
-        setErrorMessage(
-          data.error ||
-            'Accesso bloccato per motivi di sicurezza: 6 tentativi falliti in 5 minuti. Riprova tra 12 ore o riavvia il container.'
-        );
-        return;
-      }
-
-      if (!res.ok) {
-        if (typeof data.remainingAttempts === 'number') {
-          setLockout((prev) => ({
-            ...prev,
-            remainingAttempts: data.remainingAttempts,
-          }));
-        }
-        throw new Error(data.error || 'Credenziali non valide');
-      }
-
-      onSuccess(data.user.email);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Errore durante l'autenticazione");
-    } finally {
-      setLoading(false);
-    }
+    if (lockout.locked || loading) return;
+    performLogin(email, password, false, rememberCredentials);
   };
 
   const isFormDisabled = lockout.locked || loading;
@@ -222,8 +284,16 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
           </div>
         )}
 
+        {/* Auto-Login Notification Banner */}
+        {isAutoLoggingIn && (
+          <div className="mb-5 p-3 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-300 text-xs flex items-center gap-2.5 animate-pulse">
+            <Sparkles className="w-4 h-4 text-orange-400 shrink-0" />
+            <span>Accesso automatico in corso con credenziali memorizzate...</span>
+          </div>
+        )}
+
         {/* Standard Error Notice (if not in full lockout) */}
-        {!lockout.locked && errorMessage && (
+        {!lockout.locked && errorMessage && !isAutoLoggingIn && (
           <div className="mb-5 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
             <div className="space-y-1">
@@ -285,6 +355,22 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
                 }`}
               />
             </div>
+          </div>
+
+          {/* Flag Memorizzazione Credenziali per Auto-Accesso (Attivo di default) */}
+          <div className="flex items-center justify-between pt-0.5">
+            <label className="flex items-center gap-2.5 cursor-pointer text-xs select-none group">
+              <input
+                type="checkbox"
+                checked={rememberCredentials}
+                onChange={(e) => setRememberCredentials(e.target.checked)}
+                disabled={isFormDisabled}
+                className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-orange-500 focus:ring-orange-500/20 focus:ring-offset-0 cursor-pointer accent-orange-500"
+              />
+              <span className="text-slate-300 group-hover:text-white transition">
+                Memorizza credenziali per auto-accesso
+              </span>
+            </label>
           </div>
 
           <button

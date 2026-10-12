@@ -1,14 +1,14 @@
-# AI Context Blueprint — Proxmox Control Center (v5.6 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.12 Enterprise Hardened)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.6 (Unraid Enterprise Hardened)
+- **Architecture Standard:** Google AI Studio Master System Instructions v5.12 (Unraid Enterprise Hardened)
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with v5.6 Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **English-Only Standard:** In accordance with Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-## 2. Docker Architecture: 3-Stage Deps Injection & Non-Root Security (v5.6)
+## 2. Docker Architecture: 3-Stage Deps Injection & Non-Root Security (v5.12)
 - **Bulletproof 3-Stage Architecture:** Eliminates fragile trace-anchors in favor of explicit production dependency isolation, maintaining a lean sub-150MB footprint.
 - **Stage 1 (deps):**
   - Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
@@ -28,7 +28,7 @@
     3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
     4. `node server.js` (Next.js Standalone Runner)
 
-## 3. Universal PullOps & Automated Custom App Store (v5.6)
+## 3. Universal PullOps & Automated Custom App Store (v5.12)
 - **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
   - Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
   - Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
@@ -37,17 +37,17 @@
   - Dynamically named `proxmox.xml` (matching repository name) to prevent collision bugs in public Community Applications template repositories.
   - Located cleanly in root `/proxmox.xml` per Root-Only Path Rule (no duplicate directories).
   - Direct integration with Unraid Docker Manager and Community Applications store.
-  - Exposes WebUI port `3008:3000`.
+  - Exposes WebUI port `3008:3000` (Multi-project safeness: avoids default 3000 collision).
   - Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
-## 4. GitOps Cloud Pipeline & Root-Only Path Rule (v5.6)
+## 4. GitOps Cloud Pipeline & Root-Only Path Rule (v5.12)
 - **Workflow (`.github/workflows/docker-publish.yml`):**
   - **TASK 1 (Cloud Image Build):**
     - Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
     - Logs into `ghcr.io` using `secrets.GITHUB_TOKEN`.
     - GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
   - **TASK 2 (Cross-Repository Template Publishing):**
-    - **ROOT-ONLY PATH RULE (v5.6 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
+    - **ROOT-ONLY PATH RULE (v5.12 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
     - Creating subfolders (such as `/templates`) or duplicating the file is strictly forbidden, eliminating CI/CD duplication bugs and template lookup failures in Unraid CA.
     - Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
 
@@ -70,18 +70,28 @@
 - **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 - **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
 - **Direct Wake-on-LAN (Instant Action):** The "Accendi Server (Wake-on-LAN)" button directly dispatches the UDP Magic Packet to the target server MAC without modal interruption, providing instant progress feedback, notification banner, and automatic post-boot polling.
-- **Clean Administrator Access, Lockout & Strict Pre-Auth Privacy:**
+- **Clean Administrator Access, Lockout & Auto-Access:**
   - **12-Hour Login Lockout Protection (Brute-Force Shield):**
     - Triggers if **6 failed login attempts** occur within a **5-minute sliding window**.
     - When active, username and password input is strictly locked (`disabled`) on both the frontend UI and the backend API (`HTTP 429 Too Many Requests`).
     - The lockout lasts strictly for **12 hours** with a real-time countdown timer, and can ONLY be interrupted upon expiration or upon **container restart** (in-memory volatile state in Node.js process).
+  - **Auto-Access Credential Memorization Flag:**
+    - Provides a dedicated checkbox *"Memorizza credenziali per auto-accesso"*, enabled by default.
+    - When enabled, securely stores credentials for seamless auto-login on application return and sets a 90-day persistent sliding window session token.
+    - If unchecked, clears any previously saved auto-credentials.
+    - Explicit user logout cleanly revokes the session and clears saved auto-login credentials to ensure the login screen remains active.
   - **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):**
     - All application logs (HTTP API calls, diagnostic tests, authentication events, WoL transmissions, remote shutdowns) are stored **strictly in RAM**. Absolutely zero disk writing (`no fs`, no database table writes).
     - Hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**: Any log entry older than 1 hour is automatically purged upon append, retrieval, and via periodic interval.
   - **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento") without leaking IP addresses, MAC addresses, subnets, latencies, uptimes, node names, or internal diagnostics consoles.
   - **Post-Login Phase (Authenticated):** Unlocks the full operational dashboard with complete technical telemetry, active VM resource allocations, node hardware gauges, direct Wake-on-LAN, ACPI shutdown controls, and network diagnostics.
 
-## 8. Security, Environment & PWA Compliance
+## 8. Master System Instructions v5.12 Compliance & PWA Optimization
+- **Pillar 1: Valid Manifest:** `app/manifest.ts` with `display: 'standalone'` and 192x192, 512x512, maskable icons.
+- **Pillar 2: Physical Service Worker:** `public/sw.js` with physical `fetch` listener for Chrome/PWA criteria, accompanied by native `/api/health` Node probe.
+- **Pillar 3: Idle SW Registration (Perf Alert):** `components/SWRegister.tsx` defers registration via `requestIdleCallback` (with Safari `setTimeout` fallback), waiting for browser main-thread to be idle to eliminate hydration jank.
+- **Pillar 4: No Subsystem Wake-Up:** Strict media deferral (`preload="none"` on media) and non-aggressive link prefetching.
+- **Pillar 5: Aggressive Lazy Loading:** Heavy modal components (`ShutdownConfirmationModal`, `NodeDetailsModal`, `DiagnosticsModal`) are dynamically imported via `next/dynamic` (`{ ssr: false }`).
+- **Hardened Stateless Auth & Sliding Window Sessions:** Cryptographically signed JWT via `AUTH_SECRET`, persistent cookies with 90-day expiration for remembered sessions, and sliding window expiration refresh on active interaction.
 - **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 - **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
-- **PWA Compliance:** Valid manifest (`app/manifest.ts`), physical Service Worker (`public/sw.js`), and registration root (`components/SWRegister.tsx`).

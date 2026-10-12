@@ -13,27 +13,69 @@ export interface SessionPayload {
   userId: string;
   email: string;
   role: string;
+  remember?: boolean;
 }
 
-export async function createSession(payload: SessionPayload): Promise<string> {
-  const token = await new SignJWT({ ...payload })
+/**
+ * Creates cryptographically signed stateless JWT session (v5.12 Section 7C).
+ * Sessions survive container restarts because they are signed with AUTH_SECRET, not stored in RAM.
+ * When rememberMe is active (default), cookie lasts for 90 days; otherwise 1 day.
+ */
+export async function createSession(
+  payload: SessionPayload,
+  rememberMe: boolean = true
+): Promise<string> {
+  const expiresIn = rememberMe ? '90d' : '1d';
+  const maxAgeSeconds = rememberMe ? 90 * 24 * 60 * 60 : 24 * 60 * 60;
+
+  const token = await new SignJWT({ ...payload, remember: rememberMe })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('7d')
+    .setExpirationTime(expiresIn)
     .sign(secretKey);
 
   const cookieStore = await cookies();
-  // Support AI Studio HTTPS iframe (SameSite=None; Secure) and local LAN HTTP access (COOKIE_SECURE=false)
   const isSecure = process.env.COOKIE_SECURE !== 'false';
+
   cookieStore.set(COOKIE_NAME, token, {
     httpOnly: true,
     secure: isSecure,
     sameSite: isSecure ? 'none' : 'lax',
     path: '/',
-    maxAge: 7 * 24 * 60 * 60, // 7 days
+    maxAge: maxAgeSeconds,
   });
 
   return token;
+}
+
+/**
+ * Sliding Window Session Refresh (v5.12 Section 7C):
+ * Whenever user actively interacts with the server, refreshes cookie expiration.
+ */
+export async function refreshSession(payload: SessionPayload): Promise<void> {
+  try {
+    const cookieStore = await cookies();
+    const isSecure = process.env.COOKIE_SECURE !== 'false';
+    const rememberMe = payload.remember !== false;
+    const maxAgeSeconds = rememberMe ? 90 * 24 * 60 * 60 : 24 * 60 * 60;
+    const expiresIn = rememberMe ? '90d' : '1d';
+
+    const token = await new SignJWT({ ...payload, remember: rememberMe })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setExpirationTime(expiresIn)
+      .sign(secretKey);
+
+    cookieStore.set(COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: isSecure,
+      sameSite: isSecure ? 'none' : 'lax',
+      path: '/',
+      maxAge: maxAgeSeconds,
+    });
+  } catch {
+    // Non-fatal if headers cannot be modified in the current phase
+  }
 }
 
 export async function clearSession(): Promise<void> {
@@ -52,6 +94,7 @@ export async function getSession(): Promise<SessionPayload | null> {
       userId: payload.userId as string,
       email: payload.email as string,
       role: (payload.role as string) || 'admin',
+      remember: payload.remember as boolean | undefined,
     };
   } catch {
     return null;
@@ -96,12 +139,12 @@ export async function validateCredentials(email: string, password: string): Prom
     }
   }
 
-  // Graceful Sandbox Degradation (v4.16 Section 7D)
+  // Graceful Sandbox Degradation (v5.12 Section 7D)
   if (process.env.NODE_ENV !== 'production') {
     if (
       normalizedEmail === 'aaa@aaa.it' ||
       normalizedEmail === configuredAdminEmail ||
-      normalizedEmail.includes('@')
+      (normalizedEmail.includes('@') && password === '12345678')
     ) {
       return {
         userId: 'preview-admin-user',

@@ -1,14 +1,28 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { Header } from '@/components/Header';
 import { ServerStatusBar } from '@/components/ServerStatusBar';
 import { LoginCard } from '@/components/LoginCard';
 import { VMList } from '@/components/VMList';
-import { ShutdownConfirmationModal } from '@/components/ShutdownConfirmationModal';
-import { NodeDetailsModal } from '@/components/NodeDetailsModal';
-import { DiagnosticsModal } from '@/components/DiagnosticsModal';
 import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
+
+// Master System Instructions v5.12 Section 8 Pillar 5: Aggressive Lazy Loading for heavy components
+const ShutdownConfirmationModal = dynamic(
+  () => import('@/components/ShutdownConfirmationModal').then((mod) => mod.ShutdownConfirmationModal),
+  { ssr: false }
+);
+
+const NodeDetailsModal = dynamic(
+  () => import('@/components/NodeDetailsModal').then((mod) => mod.NodeDetailsModal),
+  { ssr: false }
+);
+
+const DiagnosticsModal = dynamic(
+  () => import('@/components/DiagnosticsModal').then((mod) => mod.DiagnosticsModal),
+  { ssr: false }
+);
 
 const POLL_INTERVAL_SECONDS = 5;
 
@@ -180,6 +194,9 @@ export default function HomePage() {
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
+      try {
+        localStorage.removeItem('proxmox_auto_credentials');
+      } catch {}
       setIsAuthenticated(false);
       setUserEmail(null);
       setVms([]);

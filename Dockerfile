@@ -1,5 +1,5 @@
 # ==============================================================================
-# MASTER SYSTEM INSTRUCTIONS v5.6 (UNRAID ENTERPRISE HARDENED)
+# MASTER SYSTEM INSTRUCTIONS v5.12 (UNRAID ENTERPRISE HARDENED)
 # 3-STAGE DEPS INJECTION & NON-ROOT ZERO-TRUST DOCKERFILE
 # Guarantees standalone CLI scripts (Drizzle/pg/bcryptjs) resolve reliably
 # while maintaining a lean sub-150MB production footprint.

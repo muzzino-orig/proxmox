@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { email, password } = body;
+    const { email, password, remember = true } = body;
 
     if (!email || !password) {
       return NextResponse.json(
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
 
     // Login successful: reset failed attempts counter & record in-memory log
     recordSuccessfulLogin(sessionUser.email, clientIp);
-    await createSession(sessionUser);
+    await createSession(sessionUser, Boolean(remember));
 
     return NextResponse.json({
       success: true,
