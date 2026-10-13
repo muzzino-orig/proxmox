@@ -1,4 +1,4 @@
-# AI Context Blueprint — Proxmox Control Center (v5.12 Enterprise Hardened)
+# AI Context Blueprint — Proxmox Control Center (v5.12)
 
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
@@ -69,7 +69,18 @@
   - API Token: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` automatically detected when user contains `!`.
 - **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 - **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
-- **Direct Wake-on-LAN (Instant Action):** The "Accendi Server (Wake-on-LAN)" button directly dispatches the UDP Magic Packet to the target server MAC without modal interruption, providing instant progress feedback, notification banner, and automatic post-boot polling.
+- **Dynamic Boot Profile Orchestration (State-Pull Architecture):**
+  - **Interactive Pre-Boot Selection:** Replaces unattended blind WoL boots with a rich configuration modal (`components/BootProfileModal.tsx`), allowing the administrator to stage the exact hardware provisioning profile before transmitting the magic packet:
+    1. *Option 1:* Windows Stable Exclusive (VM 100: GPU RTX 5070 Ti + USB Bluetooth + 16 vCPU + 54GB RAM).
+    2. *Option 2:* Windows Stable & Gaming Dual VM (VM 100: 4 vCPU/8GB RAM VirtIO + VM 105: GPU + BT + 12 vCPU/46GB RAM).
+    3. *Option 3:* Desktop Linux Host GUI (Host LightDM display manager on physical monitor).
+    4. *Option 4:* Proxmox CLI Shell Only (Maintenance mode: No VMs or display managers started).
+  - **In-Memory Profile Staging (`lib/bootProfile.ts`):** Volatile RAM-only state with a strict 10-minute TTL (`BOOT_PROFILE_TTL_MS = 600,000 ms`), auto-expiring without disk writes.
+  - **Bi-directional Profile Route (`app/api/proxmox/boot-profile/route.ts`):**
+    - `POST`: Authenticated administrator staging of selected profile and simultaneous UDP Magic Packet dispatch via `lib/wol.ts`.
+    - `GET`: Unauthenticated LAN endpoint queried by Proxmox host at startup. Supports atomic one-time consumption (`?consume=true`), immediately purging the staged profile upon successful retrieval to prevent replay boots.
+    - `DELETE`: Explicit cancellation of staged profile before node startup.
+  - **Proxmox Host Boot Synchronizer (`vm-boot-menu.sh`):** At early boot, the physical host script executes a non-blocking 3-second HTTP probe (`curl -s -m 3 "http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/boot-profile?consume=true"`). If a valid profile is detected, it skips the 15-second countdown timer and immediately executes dynamic PCI/USB re-allocation and VM startup. If unreachable or empty, it cleanly falls back to the default interactive countdown menu.
 - **Clean Administrator Access, Lockout & Auto-Access:**
   - **12-Hour Login Lockout Protection (Brute-Force Shield):**
     - Triggers if **6 failed login attempts** occur within a **5-minute sliding window**.
@@ -81,17 +92,17 @@
     - If unchecked, clears any previously saved auto-credentials.
     - Explicit user logout cleanly revokes the session and clears saved auto-login credentials to ensure the login screen remains active.
   - **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):**
-    - All application logs (HTTP API calls, diagnostic tests, authentication events, WoL transmissions, remote shutdowns) are stored **strictly in RAM**. Absolutely zero disk writing (`no fs`, no database table writes).
+    - All application logs (HTTP API calls, diagnostic tests, authentication events, WoL transmissions, remote shutdowns, boot profile staging) are stored **strictly in RAM**. Absolutely zero disk writing (`no fs`, no database table writes).
     - Hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**: Any log entry older than 1 hour is automatically purged upon append, retrieval, and via periodic interval.
   - **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento") without leaking IP addresses, MAC addresses, subnets, latencies, uptimes, node names, or internal diagnostics consoles.
-  - **Post-Login Phase (Authenticated):** Unlocks the full operational dashboard with complete technical telemetry, active VM resource allocations, node hardware gauges, direct Wake-on-LAN, ACPI shutdown controls, and network diagnostics.
+  - **Post-Login Phase (Authenticated):** Unlocks the full operational dashboard with complete technical telemetry, active VM resource allocations, node hardware gauges, staged Wake-on-LAN boot profiles, ACPI shutdown controls, and network diagnostics.
 
 ## 8. Master System Instructions v5.12 Compliance & PWA Optimization
 - **Pillar 1: Valid Manifest:** `app/manifest.ts` with `display: 'standalone'` and 192x192, 512x512, maskable icons.
 - **Pillar 2: Physical Service Worker:** `public/sw.js` with physical `fetch` listener for Chrome/PWA criteria, accompanied by native `/api/health` Node probe.
 - **Pillar 3: Idle SW Registration (Perf Alert):** `components/SWRegister.tsx` defers registration via `requestIdleCallback` (with Safari `setTimeout` fallback), waiting for browser main-thread to be idle to eliminate hydration jank.
 - **Pillar 4: No Subsystem Wake-Up:** Strict media deferral (`preload="none"` on media) and non-aggressive link prefetching.
-- **Pillar 5: Aggressive Lazy Loading:** Heavy modal components (`ShutdownConfirmationModal`, `NodeDetailsModal`, `DiagnosticsModal`) are dynamically imported via `next/dynamic` (`{ ssr: false }`).
+- **Pillar 5: Aggressive Lazy Loading:** Heavy modal components (`ShutdownConfirmationModal`, `NodeDetailsModal`, `DiagnosticsModal`, `BootProfileModal`) are dynamically imported via `next/dynamic` (`{ ssr: false }`).
 - **Hardened Stateless Auth & Sliding Window Sessions:** Cryptographically signed JWT via `AUTH_SECRET`, persistent cookies with 90-day expiration for remembered sessions, and sliding window expiration refresh on active interaction.
 - **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 - **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
