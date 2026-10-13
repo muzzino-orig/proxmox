@@ -7,6 +7,7 @@ import { ServerStatusBar } from '@/components/ServerStatusBar';
 import { LoginCard } from '@/components/LoginCard';
 import { VMList } from '@/components/VMList';
 import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
+import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
 
 // Master System Instructions v5.12 Section 8 Pillar 5: Aggressive Lazy Loading for heavy components
 const ShutdownConfirmationModal = dynamic(
@@ -44,7 +45,7 @@ export default function HomePage() {
     port: 8006,
     node: 'proxmox',
     latencyMs: null,
-    lastChecked: null as any,
+    lastChecked: null,
     statusMessage: 'Inizializzazione controllo rete...',
     isSimulated: false,
   });
@@ -108,12 +109,12 @@ export default function HomePage() {
         if (data.broadcastAddress) setBroadcastAddress(data.broadcastAddress);
         return data.online;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPublicStatus((prev) => ({
         ...prev,
         online: false,
         lastChecked: new Date().toISOString(),
-        statusMessage: `Errore di rete: ${err.message}`,
+        statusMessage: `Errore di rete: ${getErrorMessage(err)}`,
       }));
     }
     return false;
@@ -147,8 +148,8 @@ export default function HomePage() {
         const nodeData = await nodeRes.json();
         setNodeStats(nodeData);
       }
-    } catch (err: any) {
-      setVmError(`Errore di rete durante interrogazione carichi di lavoro: ${err.message}`);
+    } catch (err: unknown) {
+      setVmError(`Errore di rete durante interrogazione carichi di lavoro: ${getErrorMessage(err)}`);
     } finally {
       setIsLoadingVms(false);
     }
@@ -204,7 +205,7 @@ export default function HomePage() {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
       try {
-        localStorage.removeItem('proxmox_auto_credentials');
+        localStorage.removeItem(AUTO_CREDENTIALS_STORAGE_KEY);
       } catch {}
       setIsAuthenticated(false);
       setUserEmail(null);
@@ -230,29 +231,29 @@ export default function HomePage() {
 
   // Handle Wake-on-LAN dispatch with profile
   const handleSendWoLWithProfile = async (profileId: string) => {
-  setIsWolInProgress(true);
-  try {
-    const res = await fetch('/api/proxmox/boot-profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile: profileId, sendWol: true }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      showNotification(
-        'success',
-        `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
-      );
-      performRefresh();
-    } else {
-      showNotification('error', data.error || 'Errore invio WoL');
+    setIsWolInProgress(true);
+    try {
+      const res = await fetch('/api/proxmox/boot-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: profileId, sendWol: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showNotification(
+          'success',
+          `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
+        );
+        performRefresh();
+      } else {
+        showNotification('error', data.error || 'Errore invio WoL');
+        setIsWolInProgress(false);
+      }
+    } catch (err: unknown) {
+      showNotification('error', `Errore WoL: ${getErrorMessage(err)}`);
       setIsWolInProgress(false);
     }
-  } catch (err: any) {
-    showNotification('error', `Errore WoL: ${err.message}`);
-    setIsWolInProgress(false);
-  }
-};
+  };
 
   // Handle ACPI Shutdown dispatch
   const handleShutdownNode = async () => {
@@ -266,8 +267,8 @@ export default function HomePage() {
       } else {
         showNotification('error', data.error || 'Impossibile inviare comando di arresto');
       }
-    } catch (err: any) {
-      showNotification('error', `Errore spegnimento: ${err.message}`);
+    } catch (err: unknown) {
+      showNotification('error', `Errore spegnimento: ${getErrorMessage(err)}`);
     }
   };
 

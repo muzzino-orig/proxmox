@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Power, X, AlertTriangle, AlertCircle } from 'lucide-react';
+import { getErrorMessage } from '@/lib/utils';
 
 interface ShutdownConfirmationModalProps {
   isOpen: boolean;
@@ -29,8 +30,8 @@ export function ShutdownConfirmationModal({
     try {
       await onConfirm();
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Errore durante l\'arresto del nodo');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Errore durante l\'arresto del nodo'));
     } finally {
       setLoading(false);
     }

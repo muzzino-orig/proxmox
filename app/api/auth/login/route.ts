@@ -5,20 +5,9 @@ import {
   recordFailedLogin,
   recordSuccessfulLogin,
 } from '@/lib/loginLockout';
+import { getClientIp, getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
-
-function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  const realIp = req.headers.get('x-real-ip');
-  if (realIp) {
-    return realIp.trim();
-  }
-  return '127.0.0.1';
-}
 
 /**
  * GET: Returns current authentication lockout status for the client UI.
@@ -110,8 +99,8 @@ export async function POST(req: NextRequest) {
         role: sessionUser.role,
       },
     });
-  } catch (error: any) {
-    console.error('[API LOGIN] Error:', error);
+  } catch (error: unknown) {
+    console.error('[API LOGIN] Error:', getErrorMessage(error));
     return NextResponse.json(
       { error: 'Errore interno del server durante il login' },
       { status: 500 }

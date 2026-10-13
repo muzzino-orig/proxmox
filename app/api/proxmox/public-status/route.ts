@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { checkProxmoxPublicStatus } from '@/lib/proxmox';
 import { getSession } from '@/lib/auth';
 import { env } from '@/src/env';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +37,8 @@ export async function GET() {
       broadcastAddress: env.PROXMOX_WOL_BROADCAST,
       isAuthenticated: true,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const errorMsg = getErrorMessage(error, 'Offline');
     if (!isAuthenticated) {
       return NextResponse.json(
         {
@@ -44,7 +46,7 @@ export async function GET() {
           node: env.PROXMOX_NODE,
           latencyMs: null,
           lastChecked: new Date().toISOString(),
-          statusMessage: `Nodo non raggiungibile (${error.message || 'Offline'})`,
+          statusMessage: `Nodo non raggiungibile (${errorMsg})`,
           isAuthenticated: false,
         },
         { status: 200 }
@@ -59,7 +61,7 @@ export async function GET() {
         node: env.PROXMOX_NODE,
         latencyMs: null,
         lastChecked: new Date().toISOString(),
-        statusMessage: `Errore verifica stato: ${error.message}`,
+        statusMessage: `Errore verifica stato: ${errorMsg}`,
         macAddress: env.PROXMOX_MAC_ADDRESS,
         broadcastAddress: env.PROXMOX_WOL_BROADCAST,
         isAuthenticated: true,

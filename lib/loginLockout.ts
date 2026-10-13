@@ -46,7 +46,7 @@ function pruneOldAttempts(): void {
 /**
  * Checks if the system is currently under a 12-hour lockout.
  */
-export function getLockoutStatus(clientIp: string = 'unknown') {
+export function getLockoutStatus(_clientIp: string = 'unknown') {
   const now = Date.now();
 
   // Check if locked and whether the 12-hour period has elapsed

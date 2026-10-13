@@ -1,5 +1,12 @@
 import https from 'https';
 import { env } from '@/src/env';
+import {
+  addAppLog,
+  getAppLogs,
+  clearAppLogs,
+  type AppLogEntry,
+} from './memoryLogger';
+import { getErrorMessage } from './utils';
 
 // Proxmox VE Data Types
 export interface ProxmoxVM {
@@ -47,19 +54,11 @@ export interface ProxmoxPublicStatus {
   port: number;
   node: string;
   latencyMs: number | null;
-  lastChecked: string;
+  lastChecked: string | null;
   statusMessage: string;
   isSimulated?: boolean;
   discoveredNode?: string;
 }
-
-import {
-  addAppLog,
-  getAppLogs,
-  clearAppLogs,
-  AppLogEntry,
-  LOG_TTL_MS,
-} from './memoryLogger';
 
 // Proxmox VE Log Entry re-uses unified in-memory AppLogEntry (strictly RAM, max 1h TTL)
 export type ProxmoxLogEntry = AppLogEntry;
@@ -258,7 +257,7 @@ export async function proxmoxFetch(
         req.write(bodyBuffer);
       }
       req.end();
-    } catch (err: any) {
+    } catch (err: unknown) {
       reject(err);
     }
   });
@@ -426,7 +425,7 @@ export async function checkProxmoxPublicStatus(): Promise<ProxmoxPublicStatus> {
       statusMessage: `Nodo non risponde (HTTP ${probeRes.status})`,
       isSimulated: false,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (process.env.NODE_ENV !== 'production') {
       const isPower = simulatedServerState.isPoweredOn;
       const uptimeSec = isPower ? Math.floor((Date.now() - simulatedServerState.bootStartedAt) / 1000) : 0;
@@ -444,7 +443,7 @@ export async function checkProxmoxPublicStatus(): Promise<ProxmoxPublicStatus> {
       };
     }
 
-    const code = err.code || '';
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
     let explanation = `Server Non Raggiungibile a ${host}:${port}`;
     if (code === 'ETIMEDOUT') {
       explanation += ' (ETIMEDOUT: Timeout)';
@@ -453,7 +452,7 @@ export async function checkProxmoxPublicStatus(): Promise<ProxmoxPublicStatus> {
     } else if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
       explanation += ' (EHOSTUNREACH: Rete LAN non raggiungibile)';
     } else {
-      explanation += ` (${err.message || 'Offline'})`;
+      explanation += ` (${getErrorMessage(err, 'Offline')})`;
     }
 
     return {
@@ -496,13 +495,13 @@ export async function discoverProxmoxNodes(): Promise<string[]> {
       }
       return nodes;
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     addProxmoxLog({
       category: 'NODE',
       level: 'warn',
       action: 'Tentativo scoperta nodi fallito',
       endpoint: '/api2/json/nodes',
-      error: err.message,
+      error: getErrorMessage(err),
     });
   }
   return [];
@@ -659,12 +658,12 @@ export async function getProxmoxVMs(): Promise<{
     throw new Error(
       `Impossibile leggere le VM: Risposta cluster (HTTP ${clusterRes.status}), QEMU (HTTP ${qemuRes.status}). Verifica permessi utente PVE.`
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     addProxmoxLog({
       category: 'VMS',
       level: 'error',
       action: 'Errore durante il recupero delle macchine virtuali',
-      error: err.message,
+      error: getErrorMessage(err),
     });
 
     if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
@@ -780,7 +779,7 @@ export async function getProxmoxNodeStatus(): Promise<ProxmoxNodeStatus> {
     }
 
     throw new Error(`Errore lettura stato nodo "${targetNode}": HTTP ${res.status}`);
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
       return {
         node: targetNode,
@@ -846,7 +845,7 @@ export async function shutdownProxmoxNode(): Promise<{ success: boolean; message
     }
 
     throw new Error(`Errore spegnimento nodo (HTTP ${res.status}): ${res.data?.message || 'Comando rifiutato'}`);
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (process.env.NODE_ENV !== 'production') {
       simulatedServerState.isPoweredOn = false;
       simulatedServerState.bootStartedAt = 0;

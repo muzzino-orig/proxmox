@@ -1,23 +1,23 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
+import { requireAuthSession } from '@/lib/auth';
 import { getProxmoxVMs } from '@/lib/proxmox';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato. Effettua il login.' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
 
   try {
     const result = await getProxmoxVMs();
     return NextResponse.json(result);
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const errorMsg = getErrorMessage(error);
     return NextResponse.json(
       {
-        error: `Impossibile recuperare la lista delle VM: ${error.message}`,
-        details: error.message,
+        error: `Impossibile recuperare la lista delle VM: ${errorMsg}`,
+        details: errorMsg,
         vms: [],
       },
       { status: 502 }

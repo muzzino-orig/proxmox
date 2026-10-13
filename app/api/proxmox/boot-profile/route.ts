@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
-import { setPendingBootProfile, getPendingBootProfile, clearPendingBootProfile } from '@/lib/bootProfile';
+import { requireAuthSession } from '@/lib/auth';
+import {
+  setPendingBootProfile,
+  getPendingBootProfile,
+  clearPendingBootProfile,
+  VALID_BOOT_PROFILE_IDS,
+} from '@/lib/bootProfile';
 import { sendWakeOnLan } from '@/lib/wol';
 import { env } from '@/src/env';
+import { getErrorMessage } from '@/lib/utils';
+
+export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/proxmox/boot-profile
@@ -29,16 +37,16 @@ export async function GET(req: NextRequest) {
  * Chiamato dal frontend autenticato per selezionare la combinazione e inviare il WoL.
  */
 export async function POST(req: NextRequest) {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
+  const session = auth.session;
 
   try {
     const body = await req.json();
     const { profile, sendWol = true } = body;
 
-    if (!profile || !['1', '2', '3', '4', '5'].includes(String(profile))) {
+    const profileStr = String(profile);
+    if (!profile || !VALID_BOOT_PROFILE_IDS.includes(profileStr as any)) {
       return NextResponse.json(
         { error: 'Profilo non valido. Valori ammessi: 1, 2, 3, 4, 5.' },
         { status: 400 }
@@ -46,7 +54,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Memorizza il profilo di avvio prenotato
-    const staged = setPendingBootProfile(String(profile), session.email);
+    const staged = setPendingBootProfile(profileStr, session.email);
 
     let wolResult = null;
     // 2. Invia contemporaneamente il pacchetto Wake-on-LAN se richiesto
@@ -74,9 +82,9 @@ export async function POST(req: NextRequest) {
       wolSent: Boolean(wolResult?.success),
       message: `Profilo "${staged.profileName}" prenotato con successo. Magic Packet inviato!`,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { error: err.message || 'Errore durante la prenotazione del profilo' },
+      { error: getErrorMessage(err, 'Errore durante la prenotazione del profilo') },
       { status: 500 }
     );
   }
@@ -87,10 +95,8 @@ export async function POST(req: NextRequest) {
  * Consente di annullare una prenotazione prima che il server si avvii.
  */
 export async function DELETE() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
 
   clearPendingBootProfile();
   return NextResponse.json({ success: true, message: 'Profilo prenotato rimosso' });

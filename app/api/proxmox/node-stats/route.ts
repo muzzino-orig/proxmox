@@ -1,21 +1,20 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
+import { requireAuthSession } from '@/lib/auth';
 import { getProxmoxNodeStatus } from '@/lib/proxmox';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato. Effettua il login.' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
 
   try {
     const stats = await getProxmoxNodeStatus();
     return NextResponse.json(stats);
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { error: `Errore recupero metriche nodo: ${error.message}` },
+      { error: `Errore recupero metriche nodo: ${getErrorMessage(error)}` },
       { status: 502 }
     );
   }

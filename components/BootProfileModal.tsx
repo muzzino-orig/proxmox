@@ -5,13 +5,10 @@ import {
   X,
   Power,
   Radio,
-  Cpu,
-  Activity,
   Monitor,
   Terminal,
   Gamepad2,
   Check,
-  Server,
   Zap,
 } from 'lucide-react';
 

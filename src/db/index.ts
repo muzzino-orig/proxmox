@@ -42,8 +42,8 @@ export function getPool(): Pool {
 function createMockDb() {
   const mockAdminUser = {
     id: 'mock-admin-0001',
-    email: env.INIT_ADMIN_EMAIL || 'admin@homelab.local',
-    passwordHash: '$2a$10$WqBf142WJ7vCj9d9h.3jAeM9b9yP4v3u2H6G.8j7H6yG5f4d3s2a1',
+    email: env.INIT_ADMIN_EMAIL || 'aaa@aaa.it',
+    passwordHash: '$2b$10$R5Ibl2qIEa0ZeYxT1Ogh4ehhXl.9dRUX/fhUt5qFZoXayPHJbdoX.',
     role: 'admin',
     createdAt: new Date(),
     updatedAt: new Date(),

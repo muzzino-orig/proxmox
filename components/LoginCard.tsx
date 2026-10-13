@@ -11,6 +11,8 @@ import {
   Clock,
   Sparkles,
 } from 'lucide-react';
+import { formatRemainingTime } from '@/lib/formatters';
+import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
 
 interface LoginCardProps {
   onSuccess: (email: string) => void;
@@ -27,22 +29,7 @@ interface LockoutInfo {
   reason?: string | null;
 }
 
-const STORAGE_KEY = 'proxmox_auto_credentials';
-
-function formatRemainingTime(seconds: number): string {
-  if (seconds <= 0) return 'Scaduto (in fase di sblocco)';
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
-
-  const parts: string[] = [];
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0 || hours > 0) parts.push(`${minutes}m`);
-  parts.push(`${secs}s`);
-  return parts.join(' ');
-}
-
-export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
+export function LoginCard({ onSuccess }: LoginCardProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   // Flag per memorizzazione credenziali auto-accesso: di default DEVE essere selezionato (true)
@@ -106,7 +93,7 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
           if (isAuto) {
             // Auto login failed with stored credentials - clear saved data to prevent repeated errors
             try {
-              localStorage.removeItem(STORAGE_KEY);
+              localStorage.removeItem(AUTO_CREDENTIALS_STORAGE_KEY);
             } catch {}
           }
           throw new Error(data.error || 'Credenziali non valide');
@@ -116,7 +103,7 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
         if (remember) {
           try {
             localStorage.setItem(
-              STORAGE_KEY,
+              AUTO_CREDENTIALS_STORAGE_KEY,
               JSON.stringify({
                 email: loginEmail,
                 password: loginPass,
@@ -127,13 +114,13 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
         } else {
           // Se deselezionato, rimuovi eventuali credenziali precedentemente salvate
           try {
-            localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(AUTO_CREDENTIALS_STORAGE_KEY);
           } catch {}
         }
 
         onSuccess(data.user.email);
-      } catch (err: any) {
-        setErrorMessage(err.message || "Errore durante l'autenticazione");
+      } catch (err: unknown) {
+        setErrorMessage(getErrorMessage(err, "Errore durante l'autenticazione"));
       } finally {
         setLoading(false);
         setIsAutoLoggingIn(false);
@@ -172,7 +159,7 @@ export function LoginCard({ onSuccess, isSimulated }: LoginCardProps) {
       // Check stored credentials for auto-access (if not locked)
       if (!isServerLocked && !autoLoginAttemptedRef.current) {
         try {
-          const raw = localStorage.getItem(STORAGE_KEY);
+          const raw = localStorage.getItem(AUTO_CREDENTIALS_STORAGE_KEY);
           if (raw) {
             const saved = JSON.parse(raw);
             if (saved?.email && saved?.password && saved?.autoLogin) {

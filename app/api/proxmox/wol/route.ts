@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
+import { requireAuthSession } from '@/lib/auth';
 import { sendWakeOnLan } from '@/lib/wol';
 import { simulateServerPowerOn } from '@/lib/proxmox';
 import { env } from '@/src/env';
 import { addAppLog } from '@/lib/memoryLogger';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato. Effettua il login.' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
+  const session = auth.session;
 
   try {
     const result = await sendWakeOnLan({
@@ -39,18 +39,19 @@ export async function POST() {
       message: `Magic Packet Wake-on-LAN inviato alla scheda di rete ${env.PROXMOX_MAC_ADDRESS}. Il server si sta avviando.`,
       result,
     });
-  } catch (error: any) {
-    console.error('[API WOL] Error:', error);
+  } catch (error: unknown) {
+    const errorMsg = getErrorMessage(error);
+    console.error('[API WOL] Error:', errorMsg);
     addAppLog({
       level: 'error',
       category: 'WOL',
       action: 'WOL_FAILED',
-      details: `Fallimento invio WoL a ${env.PROXMOX_MAC_ADDRESS}: ${error.message}`,
+      details: `Fallimento invio WoL a ${env.PROXMOX_MAC_ADDRESS}: ${errorMsg}`,
       triggeredBy: session.email,
-      error: error.message,
+      error: errorMsg,
     });
     return NextResponse.json(
-      { error: `Errore durante l'invio del pacchetto WoL: ${error.message}` },
+      { error: `Errore durante l'invio del pacchetto WoL: ${errorMsg}` },
       { status: 500 }
     );
   }

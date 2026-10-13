@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth';
+import { requireAuthSession } from '@/lib/auth';
 import { shutdownProxmoxNode } from '@/lib/proxmox';
 import { env } from '@/src/env';
 import { addAppLog } from '@/lib/memoryLogger';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST() {
-  const session = await getSession();
-  if (!session) {
-    return NextResponse.json({ error: 'Non autorizzato. Effettua il login.' }, { status: 401 });
-  }
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
+  const session = auth.session;
 
   try {
     const res = await shutdownProxmoxNode();
@@ -25,18 +25,19 @@ export async function POST() {
     });
 
     return NextResponse.json(res);
-  } catch (error: any) {
-    console.error('[API SHUTDOWN] Error:', error);
+  } catch (error: unknown) {
+    const errorMsg = getErrorMessage(error);
+    console.error('[API SHUTDOWN] Error:', errorMsg);
     addAppLog({
       level: 'error',
       category: 'SHUTDOWN',
       action: 'SHUTDOWN_FAILED',
-      details: `Errore durante lo spegnimento del nodo: ${error.message}`,
+      details: `Errore durante lo spegnimento del nodo: ${errorMsg}`,
       triggeredBy: session.email,
-      error: error.message,
+      error: errorMsg,
     });
     return NextResponse.json(
-      { error: `Errore durante lo spegnimento del nodo: ${error.message}` },
+      { error: `Errore durante lo spegnimento del nodo: ${errorMsg}` },
       { status: 500 }
     );
   }

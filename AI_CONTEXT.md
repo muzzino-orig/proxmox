@@ -103,6 +103,7 @@
 * **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 * **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
 * **Clean Administrator Access, Lockout & Auto-Access:**
+* **Preview Authentication Graceful Fallback:** Prioritizes mock credentials (`aaa@aaa.it` / `12345678`) in development/preview to bypass mock database bcrypt collisions.
 * **12-Hour Login Lockout Protection (Brute-Force Shield):** Triggers if **6 failed login attempts** occur within a **5-minute sliding window**. Locks login for **12 hours** in-memory.
 * **Auto-Access Credential Memorization Flag:** Checkbox *"Memorizza credenziali per auto-accesso"* (enabled by default) grants 90-day sliding window JWT cookies and client-side credential persistence.
 * **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):** All operational traces are stored **strictly in RAM** with a hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**. Zero writes to disk.
@@ -116,5 +117,11 @@
 * **Pillar 4: No Subsystem Wake-Up:** Strict media deferral (`preload="none"` on media) and non-aggressive link prefetching.
 * **Pillar 5: Aggressive Lazy Loading:** Heavy modal components (`ShutdownConfirmationModal`, `NodeDetailsModal`, `DiagnosticsModal`, `BootProfileModal`) are dynamically imported via `next/dynamic` (`{ ssr: false }`).
 * **Hardened Stateless Auth & Sliding Window Sessions:** Cryptographically signed JWT via `AUTH_SECRET`, persistent cookies with 90-day expiration for remembered sessions, and sliding window expiration refresh on active interaction.
+* **Standardized Route Authentication Guard (`lib/auth.ts`):** `requireAuthSession()` centralizes session authentication across all protected API routes (`/vms`, `/node-stats`, `/wol`, `/shutdown`, `/logs`, `/boot-profile`), adhering to DRY principles without altering business rules.
+* **Bounded Refactoring & Codebase Hardening (v5.12):**
+  - **Shared Utilities (`lib/utils.ts`, `lib/formatters.ts`, `lib/bootProfile.ts`):** Extracted `getErrorMessage()` for type-safe unknown error extraction across all Server Actions and API routes, extracted `getClientIp()` for uniform proxy IP resolution, extracted `formatRemainingTime()` into centralized formatters, declared constant `AUTO_CREDENTIALS_STORAGE_KEY` to eliminate magic strings between `LoginCard` and `page.tsx`, and exported `VALID_BOOT_PROFILE_IDS` for input validation.
+  - **Dead Code & Unused Imports Elimination:** Removed obsolete imports (`LOG_TTL_MS` in `proxmox.ts`, `ShieldCheck` in `DiagnosticsModal.tsx`, `Cpu` and `formatCpuPercent` in `NodeDetailsModal.tsx`, `formatCpuPercent` in `VMList.tsx`, unused `pveCsrf` in `diagnostics/route.ts`), and eliminated the redundant read-only notice banner in `VMList.tsx`.
+  - **Import Organization & Type Safety:** Consolidated mid-file imports in `lib/proxmox.ts` to top-level, replaced loose `any` casts with `unknown` and `getErrorMessage()`, updated `ProxmoxPublicStatus.lastChecked` to `string | null` to eliminate `null as any` casts.
+  - **Styles & Performance:** Synced `app/globals.css` with `@import "tw-animate-css";` in full compliance with Master Instructions v5.12, ensuring valid animation support.
 * **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 * **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.

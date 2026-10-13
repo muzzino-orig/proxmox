@@ -1,9 +1,9 @@
 'use client';
 
 import React from 'react';
-import { X, Layers, Cpu, Activity, HardDrive, Terminal, Clock, ShieldCheck } from 'lucide-react';
+import { X, Layers, Activity, HardDrive, Terminal } from 'lucide-react';
 import type { ProxmoxNodeStatus } from '@/lib/proxmox';
-import { formatBytes, formatUptime, formatCpuPercent } from '@/lib/formatters';
+import { formatBytes, formatUptime } from '@/lib/formatters';
 
 interface NodeDetailsModalProps {
   isOpen: boolean;

@@ -14,14 +14,11 @@ import {
   Check,
   Trash2,
   Activity,
-  Layers,
-  ShieldCheck,
-  Server,
   ArrowRight,
   Search,
-  Filter,
 } from 'lucide-react';
 import type { ProxmoxLogEntry } from '@/lib/proxmox';
+import { getErrorMessage } from '@/lib/utils';
 
 interface DiagnosticStep {
   name: string;
@@ -130,8 +127,8 @@ export function DiagnosticsModal({
         if (json.config?.host && !customHost) setCustomHost(json.config.host);
         if (json.config?.user && !customUser) setCustomUser(json.config.user);
         if (json.config?.node && !customNode) setCustomNode(json.config.node);
-      } catch (err: any) {
-        setDiagError(err.message || 'Errore esecuzione test');
+      } catch (err: unknown) {
+        setDiagError(getErrorMessage(err, 'Errore esecuzione test'));
       } finally {
         setIsTesting(false);
       }

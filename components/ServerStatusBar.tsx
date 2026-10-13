@@ -4,11 +4,8 @@ import React from 'react';
 import {
   Power,
   Activity,
-  Cpu,
   Clock,
   Radio,
-  AlertTriangle,
-  CheckCircle2,
   Lock,
   Layers,
   ArrowUpRight,

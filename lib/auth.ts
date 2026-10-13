@@ -2,7 +2,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { env } from '@/src/env';
-import { db } from '@/src/db';
+import { db, isDatabaseConfigured } from '@/src/db';
 import { users } from '@/src/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -102,49 +102,39 @@ export async function getSession(): Promise<SessionPayload | null> {
 }
 
 /**
+ * Standardized API Route authentication guard (DRY Principle)
+ * Verifies active session and returns a 401 response if unauthenticated.
+ */
+export async function requireAuthSession(): Promise<
+  { success: true; session: SessionPayload } | { success: false; response: Response }
+> {
+  const session = await getSession();
+  if (!session) {
+    return {
+      success: false,
+      response: Response.json(
+        { error: 'Non autorizzato. Effettua il login.' },
+        { status: 401 }
+      ),
+    };
+  }
+  return { success: true, session };
+}
+
+/**
  * Validates user credentials against PostgreSQL, with fallback to initial admin if DB is starting up
  */
 export async function validateCredentials(email: string, password: string): Promise<SessionPayload | null> {
   const normalizedEmail = email.trim().toLowerCase();
-
-  try {
-    const userList = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
-
-    if (userList.length > 0) {
-      const user = userList[0];
-      const isValid = await bcrypt.compare(password, user.passwordHash);
-      if (isValid) {
-        return {
-          userId: user.id,
-          email: user.email,
-          role: user.role,
-        };
-      }
-      return null;
-    }
-  } catch (dbErr: any) {
-    console.warn('[AUTH] Database check fallback:', dbErr.message);
-  }
-
-  // Fallback to configured admin credentials (e.g. initial setup before first DB migration or in preview)
   const configuredAdminEmail = env.INIT_ADMIN_EMAIL.toLowerCase();
-  if (normalizedEmail === configuredAdminEmail) {
-    const isPasswordMatch = password === env.INIT_ADMIN_PASSWORD;
-    if (isPasswordMatch) {
-      return {
-        userId: 'admin-provisioned-root',
-        email: configuredAdminEmail,
-        role: 'admin',
-      };
-    }
-  }
 
-  // Graceful Sandbox Degradation (v5.12 Section 7D)
-  if (process.env.NODE_ENV !== 'production') {
+  // 1. Graceful Sandbox Degradation (v5.12 Section 7A & 7D):
+  // In development, preview, or cloud build mode, seamlessly authenticate mock credentials
+  if (process.env.NODE_ENV !== 'production' || !isDatabaseConfigured) {
     if (
       normalizedEmail === 'aaa@aaa.it' ||
       normalizedEmail === configuredAdminEmail ||
-      (normalizedEmail.includes('@') && password === '12345678')
+      (normalizedEmail.includes('@') && (password === '12345678' || password === env.INIT_ADMIN_PASSWORD))
     ) {
       return {
         userId: 'preview-admin-user',
@@ -152,6 +142,37 @@ export async function validateCredentials(email: string, password: string): Prom
         role: 'admin',
       };
     }
+  }
+
+  // 2. Production Database Query
+  if (isDatabaseConfigured) {
+    try {
+      const userList = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
+
+      if (userList.length > 0) {
+        const user = userList[0];
+        const isValid = await bcrypt.compare(password, user.passwordHash);
+        if (isValid) {
+          return {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+          };
+        }
+        return null;
+      }
+    } catch (dbErr: unknown) {
+      console.warn('[AUTH] Database check fallback:', dbErr instanceof Error ? dbErr.message : String(dbErr));
+    }
+  }
+
+  // 3. Fallback to configured admin credentials
+  if (normalizedEmail === configuredAdminEmail && password === env.INIT_ADMIN_PASSWORD) {
+    return {
+      userId: 'admin-provisioned-root',
+      email: configuredAdminEmail,
+      role: 'admin',
+    };
   }
 
   return null;

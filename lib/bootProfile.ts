@@ -12,6 +12,9 @@ const BOOT_PROFILE_TTL_MS = 10 * 60 * 1000;
 
 let pendingProfile: PendingBootProfile | null = null;
 
+export const VALID_BOOT_PROFILE_IDS = ['1', '2', '3', '4', '5'] as const;
+export type BootProfileId = (typeof VALID_BOOT_PROFILE_IDS)[number];
+
 const PROFILE_NAMES: Record<string, string> = {
   '1': 'Windows Stable (Solo VM 100 - GPU + 16 Core)',
   '2': 'Windows Stable & Gaming (Dual VM 100 + 105)',

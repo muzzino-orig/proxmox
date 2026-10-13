@@ -2,23 +2,16 @@
 
 import React, { useState, useMemo } from 'react';
 import {
-  Layers,
   Cpu,
   HardDrive,
   Clock,
   Search,
-  Filter,
-  Info,
-  CheckCircle2,
-  StopCircle,
-  HelpCircle,
   Activity,
   AlertCircle,
-  MemoryStick,
   Server,
 } from 'lucide-react';
 import type { ProxmoxVM } from '@/lib/proxmox';
-import { formatBytes, formatUptime, formatCpuPercent } from '@/lib/formatters';
+import { formatBytes, formatUptime } from '@/lib/formatters';
 
 interface VMListProps {
   vms: ProxmoxVM[];
@@ -117,20 +110,6 @@ export function VMList({
         </div>
       )}
 
-      {/* Top Read-Only Architecture Notice */}
-      <div className="rounded-2xl bg-gradient-to-r from-blue-950/40 via-slate-900/70 to-slate-900/40 border border-blue-500/20 p-4 sm:p-5 flex items-start gap-3.5 shadow-sm">
-        <Info className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-        <div className="text-xs sm:text-sm text-slate-300">
-          <span className="font-semibold text-white block mb-0.5">
-            Modalità Sola Visualizzazione (Hardware Dinamico)
-          </span>
-          <p className="text-slate-400 leading-relaxed text-xs">
-            La configurazione hardware delle macchine è dinamica e gestita direttamente dagli script interni di Proxmox VE. 
-            In questa fase puoi ispezionare in tempo reale lo stato operativo, CPU, RAM e uptime di ciascuna VM. 
-            I comandi di avvio/arresto remoto delle singole VM saranno integrati successivamente.
-          </p>
-        </div>
-      </div>
 
       {/* Aggregate KPI Stats Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">

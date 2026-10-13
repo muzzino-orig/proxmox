@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import https from 'https';
 import dns from 'dns/promises';
 import { env } from '@/src/env';
-import { getSession } from '@/lib/auth';
+import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,13 +10,11 @@ interface DiagnosticStep {
   name: string;
   status: 'success' | 'warning' | 'error' | 'skipped';
   message: string;
-  details?: any;
+  details?: unknown;
   durationMs?: number;
 }
 
 export async function POST(req: NextRequest) {
-  // Allow authenticated users or basic check
-  const session = await getSession();
   let body: any = {};
   try {
     body = await req.json();
@@ -58,11 +56,11 @@ export async function POST(req: NextRequest) {
         durationMs: Date.now() - step1Start,
       });
     }
-  } catch (dnsErr: any) {
+  } catch (dnsErr: unknown) {
     steps.push({
       name: 'Risoluzione Hostname / DNS',
       status: 'error',
-      message: `Impossibile risolvere l'host "${targetHost}": ${dnsErr.message}`,
+      message: `Impossibile risolvere l'host "${targetHost}": ${getErrorMessage(dnsErr)}`,
       durationMs: Date.now() - step1Start,
     });
   }
@@ -71,7 +69,6 @@ export async function POST(req: NextRequest) {
   const step2Start = Date.now();
   let isPortReachable = false;
   let pveTicket: string | null = null;
-  let pveCsrf: string | null = null;
   let authHeader: Record<string, string> = {};
 
   try {
@@ -121,9 +118,11 @@ export async function POST(req: NextRequest) {
       details: { status: probeRes.status, latencyMs: probeRes.durationMs },
       durationMs: Date.now() - step2Start,
     });
-  } catch (tcpErr: any) {
-    const code = tcpErr.code || '';
-    let explanation = tcpErr.message;
+  } catch (tcpErr: unknown) {
+    const errObj = tcpErr && typeof tcpErr === 'object' ? (tcpErr as Record<string, unknown>) : null;
+    const code = errObj && 'code' in errObj ? String(errObj.code) : '';
+    const rawMsg = getErrorMessage(tcpErr);
+    let explanation = rawMsg;
 
     if (code === 'ETIMEDOUT') {
       explanation = `Timeout connessione (${code}). L'host ${targetHost} non risponde ai pacchetti TCP sulla porta ${targetPort}. Verifica che l'IP sia corretto e che Proxmox sia acceso.`;
@@ -131,15 +130,15 @@ export async function POST(req: NextRequest) {
       explanation = `Connessione rifiutata (${code}). L'host ${targetHost} è attivo sulla LAN, ma nessun servizio ascolta sulla porta ${targetPort} (servizio pveproxy non avviato).`;
     } else if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
       explanation = `Rete non raggiungibile (${code}). La rete Docker non riesce a instradare verso la subnet di ${targetHost}.`;
-    } else if (tcpErr.message?.includes('SELF_SIGNED_CERT') || tcpErr.message?.includes('certificate')) {
-      explanation = `Certificato SSL non attendibile: ${tcpErr.message}. Abilita PROXMOX_SSL_INSECURE=true per ignorare il certificato auto-firmato.`;
+    } else if (rawMsg.includes('SELF_SIGNED_CERT') || rawMsg.includes('certificate')) {
+      explanation = `Certificato SSL non attendibile: ${rawMsg}. Abilita PROXMOX_SSL_INSECURE=true per ignorare il certificato auto-firmato.`;
     }
 
     steps.push({
       name: 'Connettività Porta API e Web (8006)',
       status: 'error',
       message: explanation,
-      details: { code: tcpErr.code, raw: tcpErr.message },
+      details: { code, raw: rawMsg },
       durationMs: Date.now() - step2Start,
     });
   }
@@ -208,11 +207,11 @@ export async function POST(req: NextRequest) {
             durationMs: Date.now() - step3Start,
           });
         }
-      } catch (tokenErr: any) {
+      } catch (tokenErr: unknown) {
         steps.push({
           name: 'Autenticazione Proxmox (API Token)',
           status: 'error',
-          message: `Errore durante test API Token: ${tokenErr.message}`,
+          message: `Errore durante test API Token: ${getErrorMessage(tokenErr)}`,
           durationMs: Date.now() - step3Start,
         });
       }
@@ -261,7 +260,6 @@ export async function POST(req: NextRequest) {
 
         if (ticketRes.status === 200 && ticketRes.data?.data?.ticket) {
           pveTicket = ticketRes.data.data.ticket;
-          pveCsrf = ticketRes.data.data.CSRFPreventionToken;
           authHeader = { Cookie: `PVEAuthCookie=${pveTicket}` };
           steps.push({
             name: 'Autenticazione Proxmox (Ticket)',
@@ -278,11 +276,11 @@ export async function POST(req: NextRequest) {
             durationMs: Date.now() - step3Start,
           });
         }
-      } catch (authErr: any) {
+      } catch (authErr: unknown) {
         steps.push({
           name: 'Autenticazione Proxmox (Ticket)',
           status: 'error',
-          message: `Errore durante la chiamata di autenticazione: ${authErr.message}`,
+          message: `Errore durante la chiamata di autenticazione: ${getErrorMessage(authErr)}`,
           durationMs: Date.now() - step3Start,
         });
       }
@@ -362,11 +360,11 @@ export async function POST(req: NextRequest) {
           durationMs: Date.now() - step4Start,
         });
       }
-    } catch (nodeErr: any) {
+    } catch (nodeErr: unknown) {
       steps.push({
         name: 'Rilevamento Nodi Proxmox',
         status: 'error',
-        message: `Errore durante lettura dei nodi: ${nodeErr.message}`,
+        message: `Errore durante lettura dei nodi: ${getErrorMessage(nodeErr)}`,
         durationMs: Date.now() - step4Start,
       });
     }
@@ -437,11 +435,11 @@ export async function POST(req: NextRequest) {
           durationMs: Date.now() - step5Start,
         });
       }
-    } catch (vmErr: any) {
+    } catch (vmErr: unknown) {
       steps.push({
         name: 'Rilevamento Macchine Virtuali',
         status: 'error',
-        message: `Errore durante lettura VM: ${vmErr.message}`,
+        message: `Errore durante lettura VM: ${getErrorMessage(vmErr)}`,
         durationMs: Date.now() - step5Start,
       });
     }
