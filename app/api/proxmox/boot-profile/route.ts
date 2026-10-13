@@ -9,6 +9,7 @@ import {
 import { sendWakeOnLan } from '@/lib/wol';
 import { env } from '@/src/env';
 import { getErrorMessage } from '@/lib/utils';
+import { applyBootProfileVMs } from '@/lib/proxmox';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,9 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/proxmox/boot-profile
- * Chiamato dal frontend autenticato per selezionare la combinazione e inviare il WoL.
+ * Chiamato dal frontend autenticato per:
+ * 1. Prenotare la combinazione e inviare WoL (quando il server è spento).
+ * 2. Applicare direttamente la combinazione avviando le VM (quando il server è già online).
  */
 export async function POST(req: NextRequest) {
   const auth = await requireAuthSession();
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { profile, sendWol = true } = body;
+    const { profile, sendWol = true, applyNow = false } = body;
 
     const profileStr = String(profile);
     if (!profile || !VALID_BOOT_PROFILE_IDS.includes(profileStr as any)) {
@@ -56,30 +59,42 @@ export async function POST(req: NextRequest) {
     // 1. Memorizza il profilo di avvio prenotato
     const staged = setPendingBootProfile(profileStr, session.email);
 
-    let wolResult = null;
-    // 2. Invia contemporaneamente il pacchetto Wake-on-LAN se richiesto
-    if (sendWol) {
-      const macAddress = env.PROXMOX_MAC_ADDRESS;
-      if (!macAddress || macAddress.includes('xx')) {
-        return NextResponse.json(
-          { error: 'PROXMOX_MAC_ADDRESS non configurato o non valido in progetti.env' },
-          { status: 400 }
-        );
-      }
-
-      wolResult = await sendWakeOnLan({
-        macAddress,
-        broadcastAddress: env.PROXMOX_WOL_BROADCAST,
-        targetIp: env.PROXMOX_HOST,
-        ports: [9, 7],
+    // 2. Se il nodo è già online (sendWol: false o applyNow: true), avvia direttamente le VM via API
+    if (!sendWol || applyNow) {
+      const applyResult = await applyBootProfileVMs(profileStr);
+      return NextResponse.json({
+        success: true,
+        profile: staged.profile,
+        profileName: staged.profileName,
+        wolSent: false,
+        directExecution: true,
+        message: applyResult.message,
+        startedVmids: applyResult.startedVmids,
       });
     }
+
+    // 3. Altrimenti invia il pacchetto Wake-on-LAN per accendere il server fisico
+    const macAddress = env.PROXMOX_MAC_ADDRESS;
+    if (!macAddress || macAddress.includes('xx')) {
+      return NextResponse.json(
+        { error: 'PROXMOX_MAC_ADDRESS non configurato o non valido in progetti.env' },
+        { status: 400 }
+      );
+    }
+
+    const wolResult = await sendWakeOnLan({
+      macAddress,
+      broadcastAddress: env.PROXMOX_WOL_BROADCAST,
+      targetIp: env.PROXMOX_HOST,
+      ports: [9, 7],
+    });
 
     return NextResponse.json({
       success: true,
       profile: staged.profile,
       profileName: staged.profileName,
       wolSent: Boolean(wolResult?.success),
+      directExecution: false,
       message: `Profilo "${staged.profileName}" prenotato con successo. Magic Packet inviato!`,
     });
   } catch (err: unknown) {

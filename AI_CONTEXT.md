@@ -120,8 +120,34 @@
 * **Standardized Route Authentication Guard (`lib/auth.ts`):** `requireAuthSession()` centralizes session authentication across all protected API routes (`/vms`, `/node-stats`, `/wol`, `/shutdown`, `/logs`, `/boot-profile`), adhering to DRY principles without altering business rules.
 * **Bounded Refactoring & Codebase Hardening (v5.12):**
   - **Shared Utilities (`lib/utils.ts`, `lib/formatters.ts`, `lib/bootProfile.ts`):** Extracted `getErrorMessage()` for type-safe unknown error extraction across all Server Actions and API routes, extracted `getClientIp()` for uniform proxy IP resolution, extracted `formatRemainingTime()` into centralized formatters, declared constant `AUTO_CREDENTIALS_STORAGE_KEY` to eliminate magic strings between `LoginCard` and `page.tsx`, and exported `VALID_BOOT_PROFILE_IDS` for input validation.
+  - **Node Details & LoadAvg Defense (Resolution of 'e.toFixed is not a function' & 502):**
+    - Added `formatLoadAvg(loadavg: unknown): string` to `lib/formatters.ts` to defend against Proxmox VE API string arrays (e.g. `["0.15", "0.20", "0.18"]`), scalar strings, or malformed data, preventing runtime unhandled type errors.
+    - Updated `components/NodeDetailsModal.tsx` to handle loading, error (502 / network unreachable), and populated states with retry mechanisms (`onRefresh`), avoiding blank modals or React unmount crashes.
+    - Enhanced `getProxmoxNodeStatus()` in `lib/proxmox.ts` with auto-discovery fallback (`discoverProxmoxNodes()`) if target node name does not match `env.PROXMOX_NODE`, plus number parsing for `loadavg` and diagnostic log reporting.
+    - Added `handleOpenNodeDetails` in `app/page.tsx` with dedicated loading and error state management to guarantee seamless UX even when Proxmox API is slow or temporarily unreachable.
   - **Dead Code & Unused Imports Elimination:** Removed obsolete imports (`LOG_TTL_MS` in `proxmox.ts`, `ShieldCheck` in `DiagnosticsModal.tsx`, `Cpu` and `formatCpuPercent` in `NodeDetailsModal.tsx`, `formatCpuPercent` in `VMList.tsx`, unused `pveCsrf` in `diagnostics/route.ts`), and eliminated the redundant read-only notice banner in `VMList.tsx`.
   - **Import Organization & Type Safety:** Consolidated mid-file imports in `lib/proxmox.ts` to top-level, replaced loose `any` casts with `unknown` and `getErrorMessage()`, updated `ProxmoxPublicStatus.lastChecked` to `string | null` to eliminate `null as any` casts.
   - **Styles & Performance:** Synced `app/globals.css` with `@import "tw-animate-css";` in full compliance with Master Instructions v5.12, ensuring valid animation support.
+* **VM Lifecycle & Workload Orchestration (v5.12):**
+  - **Direct VM Boot Profile Execution:** Added ability to launch VM combinations directly when the Proxmox node is online and all VMs are stopped (`runningCount === 0`), without sending redundant Wake-on-LAN packets.
+  - **Adaptive `BootProfileModal`:** Dynamically alters headers, status badges, and action buttons depending on whether the node is online (direct API execution) or offline (Wake-on-LAN magic packet dispatch).
+  - **Graceful Shutdown of All VMs (`ShutdownAllVMsModal`):** Implemented an Amber warning action allowing users to send ACPI shutdown to all running VMs/containers while explicitly keeping the Proxmox host node powered on and reachable.
+  - **Button Order & UX Hierarchy Architecture in `ServerStatusBar`:**
+    1. `[ Diagnostica Rete ]` (Utility / Non-destructive)
+    2. `[ Dettagli Nodo ]` (Inspection / Hardware Telemetry)
+    3. `[ Avvia VM (Scegli Profilo) ]` (Emerald constructive action, prominent when node is online and all VMs are off)
+    4. `[ Spegni Tutte le VM ]` (Amber warning action, active when `runningCount > 0`, safely stops guest workloads without host impact)
+    5. `[ Arresto Remoto (ACPI) ]` (Rose danger action, far right, complete hardware shutdown)
+  - **Backend Endpoints:**
+    - `POST /api/proxmox/boot-profile` with `{ sendWol: false, applyNow: true }` calling `applyBootProfileVMs()`.
+    - `POST /api/proxmox/vms/shutdown-all` calling `shutdownAllProxmoxVMs()`.
+    - Maintained full simulation support in `lib/proxmox.ts` (`simulatedVms` attached to `globalThis`) for instant preview testing and feedback across Next.js API route boundaries.
+  - **Resolution of "Unexpected token '<', <!doctype..." in VM Shutdown:**
+    - Fixed preview detection in `shutdownAllProxmoxVMs` and `applyBootProfileVMs` to trigger simulation when `NODE_ENV !== 'production'`, preventing connection timeouts to unreachable private LAN IPs (192.168.1.248) from cloud sandboxes.
+    - Attached `simulatedServerState` and `simulatedVms` to `globalThis` to preserve mutated virtual machine state across distinct Next.js App Router API route bundles.
+    - Replaced HTTP 502 with HTTP 500 on catch in `/api/proxmox/vms/shutdown-all/route.ts` to prevent intermediate edge proxies/reverse proxies from intercepting responses with custom HTML Bad Gateway error pages.
+    - Hardened frontend fetch handlers in `app/page.tsx` (`handleShutdownAllVms`, `handleStartVmsWithProfile`, `handleSendWoLWithProfile`, `handleShutdownNode`) with `contentType.includes('application/json')` guards to safely parse server errors without throwing JSON syntax exceptions.
 * **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 * **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
+
+

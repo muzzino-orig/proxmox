@@ -89,6 +89,8 @@ interface BootProfileModalProps {
   onClose: () => void;
   onConfirm: (profileId: string) => Promise<void>;
   macAddress: string;
+  isServerOnline?: boolean;
+  nodeName?: string;
 }
 
 export function BootProfileModal({
@@ -96,6 +98,8 @@ export function BootProfileModal({
   onClose,
   onConfirm,
   macAddress,
+  isServerOnline = false,
+  nodeName,
 }: BootProfileModalProps) {
   const [selectedProfile, setSelectedProfile] = useState<string>('1');
   const [loading, setLoading] = useState<boolean>(false);
@@ -118,15 +122,25 @@ export function BootProfileModal({
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-4 bg-slate-950/40">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-400">
+            <div
+              className={`p-2.5 rounded-xl border ${
+                isServerOnline
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  : 'bg-orange-500/10 border-orange-500/20 text-orange-400'
+              }`}
+            >
               <Zap className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold tracking-tight">
-                Seleziona Profilo di Avvio Proxmox
+                {isServerOnline
+                  ? 'Seleziona Combinazione Macchine da Avviare'
+                  : 'Seleziona Profilo di Avvio Proxmox'}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Scegli la combinazione di VM e risorse hardware desiderata prima dell’avvio
+                {isServerOnline
+                  ? `Il nodo ${nodeName || 'Proxmox'} è acceso. Scegli la configurazione di macchine virtuali da eseguire.`
+                  : 'Scegli la combinazione di VM e risorse hardware desiderata prima dell’avvio'}
               </p>
             </div>
           </div>
@@ -218,10 +232,17 @@ export function BootProfileModal({
 
         {/* Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px]">
-            <Radio className="w-3.5 h-3.5 text-orange-400" />
-            <span>Target WoL: {macAddress || 'Scheda Madre PVE'}</span>
-          </div>
+          {isServerOnline ? (
+            <div className="flex items-center gap-2 text-emerald-400 font-mono text-[11px]">
+              <Zap className="w-3.5 h-3.5" />
+              <span>Nodo {nodeName || 'PVE'} Online • Avvio Diretto VM via API</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px]">
+              <Radio className="w-3.5 h-3.5 text-orange-400" />
+              <span>Target WoL: {macAddress || 'Scheda Madre PVE'}</span>
+            </div>
+          )}
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <button
@@ -234,14 +255,22 @@ export function BootProfileModal({
             <button
               onClick={handleLaunch}
               disabled={loading}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white text-xs font-bold shadow-lg shadow-orange-600/30 transition active:scale-95 disabled:opacity-60"
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-lg transition active:scale-95 disabled:opacity-60 ${
+                isServerOnline
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-950/40'
+                  : 'bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 shadow-orange-600/30'
+              }`}
             >
               {loading ? (
                 <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <>
-                  <Power className="w-4 h-4" />
-                  <span>Avvia con Opzione {selectedProfile}</span>
+                  {isServerOnline ? <Zap className="w-4 h-4" /> : <Power className="w-4 h-4" />}
+                  <span>
+                    {isServerOnline
+                      ? `Avvia Macchine (Opzione ${selectedProfile})`
+                      : `Avvia con Opzione ${selectedProfile}`}
+                  </span>
                 </>
               )}
             </button>

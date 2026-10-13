@@ -40,3 +40,21 @@ export function formatRemainingTime(seconds: number): string {
   parts.push(`${secs}s`);
   return parts.join(' ');
 }
+
+export function formatLoadAvg(loadavg: unknown): string {
+  if (!loadavg) return 'N/D';
+  if (Array.isArray(loadavg)) {
+    if (loadavg.length === 0) return 'N/D';
+    return loadavg
+      .map((item) => {
+        const num = typeof item === 'number' ? item : parseFloat(String(item));
+        return isNaN(num) ? '0.00' : num.toFixed(2);
+      })
+      .join(' , ');
+  }
+  if (typeof loadavg === 'string' && loadavg.trim().length > 0) {
+    return loadavg.trim();
+  }
+  return 'N/D';
+}
+

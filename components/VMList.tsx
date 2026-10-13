@@ -9,6 +9,7 @@ import {
   Activity,
   AlertCircle,
   Server,
+  Zap,
 } from 'lucide-react';
 import type { ProxmoxVM } from '@/lib/proxmox';
 import { formatBytes, formatUptime } from '@/lib/formatters';
@@ -20,6 +21,8 @@ interface VMListProps {
   errorMessage?: string | null;
   onRefresh: () => void;
   onOpenDiagnostics?: () => void;
+  onOpenStartVmsModal?: () => void;
+  onOpenShutdownAllVmsModal?: () => void;
 }
 
 export function VMList({
@@ -29,6 +32,8 @@ export function VMList({
   errorMessage,
   onRefresh,
   onOpenDiagnostics,
+  onOpenStartVmsModal,
+  onOpenShutdownAllVmsModal,
 }: VMListProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped'>('all');
@@ -148,6 +153,33 @@ export function VMList({
           </div>
         </div>
       </div>
+
+      {/* Quick Action Callout when all VMs are stopped */}
+      {serverOnline && totalCount > 0 && runningCount === 0 && onOpenStartVmsModal && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-900/90 to-slate-900/60 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+              <Zap className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-sm font-bold text-white block">
+                Tutte le {totalCount} macchine virtuali sono spente
+              </span>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Il nodo è attivo e pronto: puoi scegliere ed avviare subito la combinazione di VM desiderata.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onOpenStartVmsModal}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs sm:text-sm shadow-md shadow-emerald-950/30 transition-all hover:scale-[1.02] active:scale-[0.98] shrink-0"
+          >
+            <Zap className="w-4 h-4 text-emerald-200" />
+            <span>Scegli Profilo & Avvia VM</span>
+          </button>
+        </div>
+      )}
 
       {/* Search & Filter Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900/60 border border-slate-800">

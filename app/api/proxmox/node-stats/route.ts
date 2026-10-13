@@ -13,8 +13,12 @@ export async function GET() {
     const stats = await getProxmoxNodeStatus();
     return NextResponse.json(stats);
   } catch (error: unknown) {
+    const message = getErrorMessage(error);
     return NextResponse.json(
-      { error: `Errore recupero metriche nodo: ${getErrorMessage(error)}` },
+      {
+        error: `Errore recupero metriche nodo: ${message}`,
+        details: message,
+      },
       { status: 502 }
     );
   }

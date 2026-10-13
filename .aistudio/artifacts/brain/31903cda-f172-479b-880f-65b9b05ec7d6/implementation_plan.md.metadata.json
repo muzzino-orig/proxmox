@@ -1,0 +1,6 @@
+{
+  "summary": "Piano di risoluzione per il crash client-side 'e.toFixed is not a function' e l'errore 502 al click del pulsante 'Dettagli Nodo'.\nInclude la normalizzazione difensiva di loadavg in NodeDetailsModal, la sanitizzazione server-side in lib/proxmox.ts e la gestione resiliente degli errori nell'API /api/proxmox/node-stats.",
+  "updatedAt": "2026-10-13T12:41:29.439061337Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

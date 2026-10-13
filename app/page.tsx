@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { Header } from '@/components/Header';
 import { ServerStatusBar } from '@/components/ServerStatusBar';
@@ -12,6 +12,11 @@ import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
 // Master System Instructions v5.12 Section 8 Pillar 5: Aggressive Lazy Loading for heavy components
 const ShutdownConfirmationModal = dynamic(
   () => import('@/components/ShutdownConfirmationModal').then((mod) => mod.ShutdownConfirmationModal),
+  { ssr: false }
+);
+
+const ShutdownAllVMsModal = dynamic(
+  () => import('@/components/ShutdownAllVMsModal').then((mod) => mod.ShutdownAllVMsModal),
   { ssr: false }
 );
 
@@ -69,11 +74,19 @@ export default function HomePage() {
   
   // Modals & Action progress
   const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
+  const [isShutdownAllVmsModalOpen, setIsShutdownAllVmsModalOpen] = useState<boolean>(false);
   const [isNodeDetailsModalOpen, setIsNodeDetailsModalOpen] = useState<boolean>(false);
+  const [isLoadingNodeStats, setIsLoadingNodeStats] = useState<boolean>(false);
+  const [nodeStatsError, setNodeStatsError] = useState<string | null>(null);
   const [isDiagnosticsModalOpen, setIsDiagnosticsModalOpen] = useState<boolean>(false);
   const [diagnosticsInitialTab, setDiagnosticsInitialTab] = useState<'logs' | 'test'>('logs');
   const [isWolInProgress, setIsWolInProgress] = useState<boolean>(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Computed VM collections & counts
+  const runningVms = useMemo(() => vms.filter((v) => v.status === 'running'), [vms]);
+  const runningVmsCount = runningVms.length;
+  const totalVmsCount = vms.length;
 
   // Refs for tracking timer
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -147,6 +160,11 @@ export default function HomePage() {
       if (nodeRes.ok) {
         const nodeData = await nodeRes.json();
         setNodeStats(nodeData);
+        setNodeStatsError(null);
+      } else {
+        const errJson = await nodeRes.json().catch(() => ({}));
+        const msg = errJson.error || `Errore metriche nodo (HTTP ${nodeRes.status})`;
+        setNodeStatsError(msg);
       }
     } catch (err: unknown) {
       setVmError(`Errore di rete durante interrogazione carichi di lavoro: ${getErrorMessage(err)}`);
@@ -211,6 +229,8 @@ export default function HomePage() {
       setUserEmail(null);
       setVms([]);
       setNodeStats(null);
+      setNodeStatsError(null);
+      setIsLoadingNodeStats(false);
       setVmError(null);
       setMacAddress('');
       setBroadcastAddress('');
@@ -238,15 +258,18 @@ export default function HomePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profile: profileId, sendWol: true }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
         showNotification(
           'success',
-          `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
+          data?.message || `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
         );
         performRefresh();
       } else {
-        showNotification('error', data.error || 'Errore invio WoL');
+        const errorMsg = data?.error || `Errore invio WoL (HTTP ${res.status})`;
+        showNotification('error', errorMsg);
         setIsWolInProgress(false);
       }
     } catch (err: unknown) {
@@ -255,20 +278,79 @@ export default function HomePage() {
     }
   };
 
-  // Handle ACPI Shutdown dispatch
+  // Handle direct VM startup with chosen profile when node is already online
+  const handleStartVmsWithProfile = async (profileId: string) => {
+    try {
+      const res = await fetch('/api/proxmox/boot-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: profileId, sendWol: false, applyNow: true }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        showNotification(
+          'success',
+          data?.message || `Profilo [Opzione ${profileId}] applicato! Avvio VM in corso...`
+        );
+        performRefresh();
+      } else {
+        const errorMsg = data?.error || `Errore durante l'avvio delle macchine virtuali (HTTP ${res.status})`;
+        showNotification('error', errorMsg);
+        throw new Error(errorMsg);
+      }
+    } catch (err: unknown) {
+      const errorMsg = getErrorMessage(err);
+      showNotification('error', `Errore avvio VM: ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+  };
+
+  // Handle ACPI Shutdown of ALL VMs (leaving Proxmox node online)
+  const handleShutdownAllVms = async () => {
+    try {
+      const res = await fetch('/api/proxmox/vms/shutdown-all', { method: 'POST' });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        showNotification(
+          'success',
+          data?.message || 'Segnale di arresto inviato a tutte le macchine virtuali! Il nodo rimane attivo.'
+        );
+        performRefresh();
+      } else {
+        const errorMsg = data?.error || `Impossibile inviare comando di arresto VM (HTTP ${res.status})`;
+        showNotification('error', errorMsg);
+        throw new Error(errorMsg);
+      }
+    } catch (err: unknown) {
+      const errorMsg = getErrorMessage(err);
+      showNotification('error', `Errore spegnimento VM: ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+  };
+
+  // Handle ACPI Shutdown dispatch of Proxmox node
   const handleShutdownNode = async () => {
     try {
       const res = await fetch('/api/proxmox/shutdown', { method: 'POST' });
-      const data = await res.json();
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
 
-      if (res.ok) {
-        showNotification('success', data.message || 'Segnale di arresto inviato a Proxmox!');
+      if (res.ok && data?.success !== false) {
+        showNotification('success', data?.message || 'Segnale di arresto inviato a Proxmox!');
         performRefresh();
       } else {
-        showNotification('error', data.error || 'Impossibile inviare comando di arresto');
+        const errorMsg = data?.error || `Impossibile inviare comando di arresto (HTTP ${res.status})`;
+        showNotification('error', errorMsg);
+        throw new Error(errorMsg);
       }
     } catch (err: unknown) {
-      showNotification('error', `Errore spegnimento: ${getErrorMessage(err)}`);
+      const errorMsg = getErrorMessage(err);
+      showNotification('error', `Errore spegnimento: ${errorMsg}`);
+      throw new Error(errorMsg);
     }
   };
 
@@ -290,6 +372,30 @@ export default function HomePage() {
   const openDiagnosticsWithTab = (tab: 'logs' | 'test') => {
     setDiagnosticsInitialTab(tab);
     setIsDiagnosticsModalOpen(true);
+  };
+
+  const handleOpenNodeDetails = async () => {
+    setIsNodeDetailsModalOpen(true);
+    if (!nodeStats) {
+      setIsLoadingNodeStats(true);
+    }
+    try {
+      const res = await fetch('/api/proxmox/node-stats');
+      if (res.ok) {
+        const data = await res.json();
+        setNodeStats(data);
+        setNodeStatsError(null);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        const msg = errJson.error || `Impossibile interrogare le metriche hardware (HTTP ${res.status})`;
+        setNodeStatsError(msg);
+      }
+    } catch (err: unknown) {
+      const msg = `Errore di connessione alle API Proxmox: ${getErrorMessage(err)}`;
+      setNodeStatsError(msg);
+    } finally {
+      setIsLoadingNodeStats(false);
+    }
   };
 
   if (authChecking) {
@@ -352,9 +458,14 @@ export default function HomePage() {
           broadcastIp={broadcastAddress}
           isAuthenticated={isAuthenticated}
           isWolInProgress={isWolInProgress}
+          runningVmsCount={runningVmsCount}
+          totalVmsCount={totalVmsCount}
+          isLoadingVms={isLoadingVms}
           onOpenWolModal={() => setIsBootProfileModalOpen(true)}
+          onOpenStartVmsModal={() => setIsBootProfileModalOpen(true)}
+          onOpenShutdownAllVmsModal={() => setIsShutdownAllVmsModalOpen(true)}
           onOpenShutdownModal={() => setIsShutdownModalOpen(true)}
-          onOpenNodeDetails={() => setIsNodeDetailsModalOpen(true)}
+          onOpenNodeDetails={handleOpenNodeDetails}
           onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
         />
 
@@ -401,6 +512,8 @@ export default function HomePage() {
               errorMessage={vmError}
               onRefresh={performRefresh}
               onOpenDiagnostics={() => openDiagnosticsWithTab('logs')}
+              onOpenStartVmsModal={() => setIsBootProfileModalOpen(true)}
+              onOpenShutdownAllVmsModal={() => setIsShutdownAllVmsModalOpen(true)}
             />
           </div>
         )}
@@ -415,10 +528,21 @@ export default function HomePage() {
         hostIp={publicStatus.host}
       />
 
+      <ShutdownAllVMsModal
+        isOpen={isShutdownAllVmsModalOpen}
+        onClose={() => setIsShutdownAllVmsModalOpen(false)}
+        onConfirm={handleShutdownAllVms}
+        nodeName={publicStatus.node}
+        runningVms={runningVms}
+      />
+
       <NodeDetailsModal
         isOpen={isNodeDetailsModalOpen}
         onClose={() => setIsNodeDetailsModalOpen(false)}
         nodeStats={nodeStats}
+        isLoading={isLoadingNodeStats}
+        errorMessage={nodeStatsError}
+        onRefresh={handleOpenNodeDetails}
       />
 
       <DiagnosticsModal
@@ -432,8 +556,10 @@ export default function HomePage() {
       <BootProfileModal
         isOpen={isBootProfileModalOpen}
         onClose={() => setIsBootProfileModalOpen(false)}
-        onConfirm={handleSendWoLWithProfile}
+        onConfirm={publicStatus.online ? handleStartVmsWithProfile : handleSendWoLWithProfile}
         macAddress={macAddress}
+        isServerOnline={publicStatus.online}
+        nodeName={publicStatus.node}
       />
 
       {/* Footer */}

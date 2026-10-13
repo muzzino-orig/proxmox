@@ -10,6 +10,8 @@ import {
   Layers,
   ArrowUpRight,
   Wrench,
+  Zap,
+  Square,
 } from 'lucide-react';
 import { formatUptime } from '@/lib/formatters';
 
@@ -25,8 +27,13 @@ interface ServerStatusBarProps {
   broadcastIp: string;
   isAuthenticated: boolean;
   isWolInProgress: boolean;
+  runningVmsCount?: number;
+  totalVmsCount?: number;
+  isLoadingVms?: boolean;
   onTriggerWol?: () => void;
   onOpenWolModal?: () => void;
+  onOpenStartVmsModal?: () => void;
+  onOpenShutdownAllVmsModal?: () => void;
   onOpenShutdownModal: () => void;
   onOpenNodeDetails?: () => void;
   onOpenDiagnostics?: () => void;
@@ -44,12 +51,19 @@ export function ServerStatusBar({
   broadcastIp,
   isAuthenticated,
   isWolInProgress,
+  runningVmsCount = 0,
+  totalVmsCount = 0,
+  isLoadingVms = false,
   onTriggerWol,
   onOpenWolModal,
+  onOpenStartVmsModal,
+  onOpenShutdownAllVmsModal,
   onOpenShutdownModal,
   onOpenNodeDetails,
   onOpenDiagnostics,
 }: ServerStatusBarProps) {
+  const allVmsStopped = online && totalVmsCount > 0 && runningVmsCount === 0;
+
   // Unauthenticated view: minimal presence, strictly displaying only server on/off state
   if (!isAuthenticated) {
     return (
@@ -244,10 +258,11 @@ export function ServerStatusBar({
                   </button>
                 ) : (
                   <>
+                    {/* 1. Node Inspection Modal */}
                     {onOpenNodeDetails && (
                       <button
                         onClick={onOpenNodeDetails}
-                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium transition"
+                        className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium transition"
                       >
                         <Layers className="w-4 h-4 text-orange-400" />
                         <span>Dettagli Nodo</span>
@@ -255,9 +270,49 @@ export function ServerStatusBar({
                       </button>
                     )}
 
+                    {/* 2. Direct VM Boot Profile Selection (Visible when node is ON & ALL VMs are OFF) */}
+                    {allVmsStopped && onOpenStartVmsModal && (
+                      <button
+                        onClick={onOpenStartVmsModal}
+                        title="Avvia una combinazione di macchine virtuali desiderata scegliendo un profilo di lavoro"
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs sm:text-sm shadow-md shadow-emerald-950/30 transition-all hover:scale-[1.02] active:scale-[0.98] animate-in fade-in"
+                      >
+                        <Zap className="w-4 h-4 text-emerald-200" />
+                        <span>Avvia VM (Scegli Profilo)</span>
+                      </button>
+                    )}
+
+                    {/* 3. Graceful Shutdown of All VMs (Node stays ON) */}
+                    {onOpenShutdownAllVmsModal && (
+                      <button
+                        onClick={onOpenShutdownAllVmsModal}
+                        disabled={runningVmsCount === 0}
+                        title={
+                          runningVmsCount === 0
+                            ? 'Nessuna macchina virtuale attualmente in esecuzione da arrestare'
+                            : `Arresta in modo pulito tutte le ${runningVmsCount} VM attive lasciando il nodo Proxmox acceso`
+                        }
+                        className={`flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold transition ${
+                          runningVmsCount > 0
+                            ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40 text-amber-300 hover:text-amber-200 active:scale-[0.98]'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed opacity-50'
+                        }`}
+                      >
+                        <Square className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Spegni Tutte le VM</span>
+                        {runningVmsCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold">
+                            {runningVmsCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    {/* 4. Complete Node Physical Hardware Shutdown (ACPI) */}
                     <button
                       onClick={onOpenShutdownModal}
-                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600/10 hover:bg-rose-600/20 border border-rose-500/40 text-rose-300 hover:text-rose-200 font-semibold text-sm transition"
+                      title="Invia segnale ACPI per arrestare completamente l'hardware del server Proxmox"
+                      className="flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl bg-rose-600/10 hover:bg-rose-600/20 border border-rose-500/40 text-rose-300 hover:text-rose-200 font-semibold text-xs sm:text-sm transition"
                     >
                       <Power className="w-4 h-4 text-rose-400" />
                       <span>Arresto Remoto (ACPI)</span>

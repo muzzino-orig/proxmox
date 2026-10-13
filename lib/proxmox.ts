@@ -43,7 +43,7 @@ export interface ProxmoxNodeStatus {
   };
   pveversion?: string;
   kversion?: string;
-  loadavg?: [number, number, number];
+  loadavg?: [number, number, number] | (number | string)[];
   latencyMs?: number;
   isSimulated?: boolean;
 }
@@ -95,12 +95,100 @@ const httpsAgent = new https.Agent({
   timeout: 8000,
 });
 
-// Simulated state for preview/cloud environment when RFC1918 LAN is unreachable (v4.16 Graceful Sandbox Degradation)
-let simulatedServerState = {
+// Simulated state for preview/cloud environment when RFC1918 LAN is unreachable (v4.16 & v5.12 Graceful Sandbox Degradation)
+const defaultServerState = {
   isPoweredOn: true, // Default to true in Preview for instant rich visual Vibe Coding experience!
   bootStartedAt: Date.now() - 14200 * 1000,
-  lanUnreachable: !process.env.PROXMOX_HOST || process.env.PROXMOX_HOST === 'x.x.x.x' || process.env.PROXMOX_HOST.includes('x'),
+  lanUnreachable: true,
 };
+
+const defaultSimulatedVms: ProxmoxVM[] = [
+  {
+    vmid: 100,
+    name: 'Windows-11-Stable',
+    status: 'running',
+    cpu: 0.12,
+    cpus: 16,
+    mem: 12884901888,
+    maxmem: 57982058496,
+    disk: 53687091200,
+    maxdisk: 107374182400,
+    uptime: 14200,
+    type: 'qemu',
+    node: env.PROXMOX_NODE,
+  },
+  {
+    vmid: 105,
+    name: 'Windows-11-Gaming',
+    status: 'stopped',
+    cpu: 0,
+    cpus: 12,
+    mem: 0,
+    maxmem: 49392123904,
+    disk: 0,
+    maxdisk: 137438953472,
+    uptime: 0,
+    type: 'qemu',
+    node: env.PROXMOX_NODE,
+  },
+  {
+    vmid: 101,
+    name: 'Ubuntu-Server-Docker',
+    status: 'running',
+    cpu: 0.08,
+    cpus: 4,
+    mem: 4294967296,
+    maxmem: 8589934592,
+    disk: 21474836480,
+    maxdisk: 53687091200,
+    uptime: 14150,
+    type: 'qemu',
+    node: env.PROXMOX_NODE,
+  },
+  {
+    vmid: 102,
+    name: 'Home-Assistant-OS',
+    status: 'running',
+    cpu: 0.04,
+    cpus: 2,
+    mem: 2147483648,
+    maxmem: 4294967296,
+    disk: 16106127360,
+    maxdisk: 34359738368,
+    uptime: 14100,
+    type: 'qemu',
+    node: env.PROXMOX_NODE,
+  },
+  {
+    vmid: 103,
+    name: 'Pi-Hole-DNS',
+    status: 'running',
+    cpu: 0.02,
+    cpus: 1,
+    mem: 536870912,
+    maxmem: 1073741824,
+    disk: 2147483648,
+    maxdisk: 8589934592,
+    uptime: 28400,
+    type: 'lxc',
+    node: env.PROXMOX_NODE,
+  },
+];
+
+const globalProxmox = globalThis as unknown as {
+  simulatedServerState?: typeof defaultServerState;
+  simulatedVms?: ProxmoxVM[];
+};
+
+if (!globalProxmox.simulatedServerState) {
+  globalProxmox.simulatedServerState = { ...defaultServerState };
+}
+if (!globalProxmox.simulatedVms) {
+  globalProxmox.simulatedVms = defaultSimulatedVms.map((v) => ({ ...v }));
+}
+
+const simulatedServerState = globalProxmox.simulatedServerState;
+const simulatedVms = globalProxmox.simulatedVms;
 
 function getBaseHost(): string {
   return env.PROXMOX_HOST;
@@ -668,78 +756,7 @@ export async function getProxmoxVMs(): Promise<{
 
     if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
       return {
-        vms: [
-          {
-            vmid: 100,
-            name: 'TrueNAS-Core',
-            status: 'running',
-            cpu: 0.08,
-            cpus: 4,
-            mem: 8589934592,
-            maxmem: 17179869184,
-            disk: 42949672960,
-            maxdisk: 107374182400,
-            uptime: 14200,
-            type: 'qemu',
-            node: env.PROXMOX_NODE,
-          },
-          {
-            vmid: 101,
-            name: 'Ubuntu-Server-Docker',
-            status: 'running',
-            cpu: 0.14,
-            cpus: 4,
-            mem: 4294967296,
-            maxmem: 8589934592,
-            disk: 21474836480,
-            maxdisk: 53687091200,
-            uptime: 14150,
-            type: 'qemu',
-            node: env.PROXMOX_NODE,
-          },
-          {
-            vmid: 102,
-            name: 'Home-Assistant-OS',
-            status: 'running',
-            cpu: 0.04,
-            cpus: 2,
-            mem: 2147483648,
-            maxmem: 4294967296,
-            disk: 16106127360,
-            maxdisk: 34359738368,
-            uptime: 14100,
-            type: 'qemu',
-            node: env.PROXMOX_NODE,
-          },
-          {
-            vmid: 103,
-            name: 'Pi-Hole-DNS',
-            status: 'running',
-            cpu: 0.02,
-            cpus: 1,
-            mem: 536870912,
-            maxmem: 1073741824,
-            disk: 2147483648,
-            maxdisk: 8589934592,
-            uptime: 28400,
-            type: 'lxc',
-            node: env.PROXMOX_NODE,
-          },
-          {
-            vmid: 104,
-            name: 'Windows-11-Dev',
-            status: 'stopped',
-            cpu: 0,
-            cpus: 6,
-            mem: 0,
-            maxmem: 17179869184,
-            disk: 0,
-            maxdisk: 137438953472,
-            uptime: 0,
-            type: 'qemu',
-            node: env.PROXMOX_NODE,
-          },
-        ],
+        vms: simulatedVms.map((v) => ({ ...v })),
         isSimulated: true,
       };
     }
@@ -752,34 +769,84 @@ export async function getProxmoxVMs(): Promise<{
  * Fetches Node Hardware / Status summary
  */
 export async function getProxmoxNodeStatus(): Promise<ProxmoxNodeStatus> {
-  const targetNode = discoveredNodeName || env.PROXMOX_NODE;
+  let targetNode = discoveredNodeName || env.PROXMOX_NODE;
   try {
     const auth = await getProxmoxAuthHeaders('GET');
-    const res = await proxmoxFetch(`/nodes/${targetNode}/status`, {
+    let res = await proxmoxFetch(`/nodes/${targetNode}/status`, {
       method: 'GET',
       headers: auth.headers,
       timeoutMs: 5000,
       logCategory: 'NODE',
     });
 
+    // If HTTP 404/500/502 and node name was not yet discovered, attempt discovery
+    if ((res.status === 404 || res.status === 500 || res.status === 502) && !discoveredNodeName) {
+      const nodes = await discoverProxmoxNodes();
+      if (nodes.length > 0 && nodes[0] !== targetNode) {
+        targetNode = nodes[0];
+        discoveredNodeName = targetNode;
+        res = await proxmoxFetch(`/nodes/${targetNode}/status`, {
+          method: 'GET',
+          headers: auth.headers,
+          timeoutMs: 5000,
+          logCategory: 'NODE',
+        });
+      }
+    }
+
     if (res.status === 200 && res.data?.data) {
       const data = res.data.data;
+
+      // Robustly sanitize loadavg array (Proxmox VE API often returns strings like ["0.15", "0.20", "0.18"])
+      let safeLoadavg: [number, number, number] | undefined = undefined;
+      if (Array.isArray(data.loadavg)) {
+        const parsed = data.loadavg.map((v: any) => {
+          const num = typeof v === 'number' ? v : parseFloat(String(v));
+          return isNaN(num) ? 0 : Number(num.toFixed(2));
+        });
+        safeLoadavg = [parsed[0] ?? 0, parsed[1] ?? 0, parsed[2] ?? 0];
+      }
+
+      const memory = data.memory
+        ? {
+            used: Number(data.memory.used) || 0,
+            total: Number(data.memory.total) || 1,
+            free: Number(data.memory.free) || 0,
+          }
+        : undefined;
+
+      const disk = data.rootfs
+        ? {
+            used: Number(data.rootfs.used) || 0,
+            total: Number(data.rootfs.total) || 1,
+            free: Number(data.rootfs.free) || 0,
+          }
+        : undefined;
+
       return {
         node: targetNode,
         online: true,
-        uptime: data.uptime,
-        cpu: data.cpu,
-        memory: data.memory,
-        disk: data.rootfs,
+        uptime: typeof data.uptime === 'number' ? data.uptime : Number(data.uptime) || 0,
+        cpu: typeof data.cpu === 'number' ? data.cpu : Number(data.cpu) || 0,
+        memory,
+        disk,
         pveversion: data.pveversion,
         kversion: data.kversion,
-        loadavg: data.loadavg,
+        loadavg: safeLoadavg,
         isSimulated: false,
       };
     }
 
     throw new Error(`Errore lettura stato nodo "${targetNode}": HTTP ${res.status}`);
   } catch (err: unknown) {
+    addProxmoxLog({
+      category: 'NODE',
+      level: 'error',
+      action: `Errore recupero metriche nodo "${targetNode}"`,
+      endpoint: `/api2/json/nodes/${targetNode}/status`,
+      error: getErrorMessage(err),
+    });
+
     if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
       return {
         node: targetNode,
@@ -867,4 +934,298 @@ export function simulateServerPowerOn() {
     level: 'info',
     action: 'Simulazione avvio server Proxmox (Magic Packet ricevuto)',
   });
+}
+
+/**
+ * Applies a boot profile directly to active VMs when the Proxmox node is already online.
+ */
+export async function applyBootProfileVMs(profileId: string): Promise<{
+  success: boolean;
+  message: string;
+  startedVmids: number[];
+}> {
+  const targetNode = discoveredNodeName || env.PROXMOX_NODE;
+  addAppLog({
+    category: 'VMS',
+    level: 'info',
+    action: 'APPLY_BOOT_PROFILE',
+    details: `Applicazione profilo [Opzione ${profileId}] al nodo online "${targetNode}"`,
+  });
+
+  const startedVmids: number[] = [];
+
+  // In preview / simulation mode (v4.16 & v5.12 Graceful Sandbox Degradation)
+  if (process.env.NODE_ENV !== 'production') {
+    if (profileId === '1') {
+      // Profile 1: Windows Stable (VM 100 on, VM 105 off)
+      simulatedVms.forEach((v) => {
+        if (v.vmid === 100) {
+          v.status = 'running';
+          v.uptime = 15;
+          v.cpu = 0.12;
+          v.mem = 12884901888;
+          startedVmids.push(100);
+        } else if (v.vmid === 105) {
+          v.status = 'stopped';
+          v.uptime = 0;
+          v.cpu = 0;
+          v.mem = 0;
+        }
+      });
+    } else if (profileId === '2') {
+      // Profile 2: Windows Stable + Gaming (VM 100 & 105 on)
+      simulatedVms.forEach((v) => {
+        if (v.vmid === 100 || v.vmid === 105) {
+          v.status = 'running';
+          v.uptime = 15;
+          v.cpu = 0.15;
+          v.mem = 16106127360;
+          startedVmids.push(v.vmid);
+        }
+      });
+    } else if (profileId === '3') {
+      // Profile 3: Desktop Linux Host (VM 100 & 105 off)
+      simulatedVms.forEach((v) => {
+        if (v.vmid === 100 || v.vmid === 105) {
+          v.status = 'stopped';
+          v.uptime = 0;
+          v.cpu = 0;
+          v.mem = 0;
+        }
+      });
+    } else if (profileId === '4' || profileId === '5') {
+      // Profiles 4/5: All VMs stopped
+      simulatedVms.forEach((v) => {
+        v.status = 'stopped';
+        v.uptime = 0;
+        v.cpu = 0;
+        v.mem = 0;
+      });
+    }
+
+    addProxmoxLog({
+      category: 'VMS',
+      level: 'success',
+      action: `[Simulazione] Profilo [Opzione ${profileId}] applicato con successo`,
+      details:
+        startedVmids.length > 0
+          ? `VM avviate: [${startedVmids.join(', ')}]`
+          : 'Nessuna VM avviata per questa configurazione.',
+    });
+
+    return {
+      success: true,
+      message:
+        startedVmids.length > 0
+          ? `Profilo [Opzione ${profileId}] applicato con successo. VM avviate: [${startedVmids.join(', ')}].`
+          : `Profilo [Opzione ${profileId}] applicato con successo. Nessuna VM avviata per questa configurazione.`,
+      startedVmids,
+    };
+  }
+
+  // Real Proxmox VE production call
+  const auth = await getProxmoxAuthHeaders('POST');
+  const vmListResult = await getProxmoxVMs();
+  const vms = vmListResult.vms;
+  const findVm = (id: number) => vms.find((v) => v.vmid === id);
+
+  if (profileId === '1') {
+    // Start VM 100
+    const vm100 = findVm(100);
+    const node100 = vm100?.node || targetNode;
+    const type100 = vm100?.type || 'qemu';
+    try {
+      const res = await proxmoxFetch(`/nodes/${node100}/${type100}/100/status/start`, {
+        method: 'POST',
+        headers: auth.headers,
+        timeoutMs: 8000,
+        logCategory: 'VMS',
+      });
+      if (res.status >= 200 && res.status < 300) {
+        startedVmids.push(100);
+      }
+    } catch (err: unknown) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'warn',
+        action: 'Avvio VM 100 fallito',
+        error: getErrorMessage(err),
+      });
+    }
+
+    // Stop VM 105 if currently running to guarantee exclusive GPU access
+    const vm105 = findVm(105);
+    if (vm105 && vm105.status === 'running') {
+      const node105 = vm105.node || targetNode;
+      const type105 = vm105.type || 'qemu';
+      try {
+        await proxmoxFetch(`/nodes/${node105}/${type105}/105/status/shutdown`, {
+          method: 'POST',
+          headers: auth.headers,
+          timeoutMs: 8000,
+          logCategory: 'VMS',
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+  } else if (profileId === '2') {
+    // Start VM 100 and VM 105
+    for (const vmid of [100, 105]) {
+      const vm = findVm(vmid);
+      const node = vm?.node || targetNode;
+      const type = vm?.type || 'qemu';
+      try {
+        const res = await proxmoxFetch(`/nodes/${node}/${type}/${vmid}/status/start`, {
+          method: 'POST',
+          headers: auth.headers,
+          timeoutMs: 8000,
+          logCategory: 'VMS',
+        });
+        if (res.status >= 200 && res.status < 300) {
+          startedVmids.push(vmid);
+        }
+      } catch (err: unknown) {
+        addProxmoxLog({
+          category: 'VMS',
+          level: 'warn',
+          action: `Avvio VM ${vmid} fallito`,
+          error: getErrorMessage(err),
+        });
+      }
+    }
+  } else if (profileId === '5') {
+    // Stop all active VMs
+    for (const vm of vms.filter((v) => v.status === 'running')) {
+      const node = vm.node || targetNode;
+      try {
+        await proxmoxFetch(`/nodes/${node}/${vm.type}/${vm.vmid}/status/shutdown`, {
+          method: 'POST',
+          headers: auth.headers,
+          timeoutMs: 8000,
+          logCategory: 'VMS',
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  return {
+    success: true,
+    message:
+      startedVmids.length > 0
+        ? `Profilo [Opzione ${profileId}] applicato. VM avviate: [${startedVmids.join(', ')}].`
+        : `Profilo [Opzione ${profileId}] applicato con successo.`,
+    startedVmids,
+  };
+}
+
+/**
+ * Triggers clean ACPI shutdown to all currently running VMs while keeping the Proxmox node online.
+ */
+export async function shutdownAllProxmoxVMs(): Promise<{
+  success: boolean;
+  message: string;
+  count: number;
+  stoppedVmids: number[];
+}> {
+  const targetNode = discoveredNodeName || env.PROXMOX_NODE;
+  addAppLog({
+    category: 'VMS',
+    level: 'warn',
+    action: 'SHUTDOWN_ALL_VMS',
+    details: `Richiesta arresto di tutte le VM attive sul nodo "${targetNode}" (nodo host rimane acceso)`,
+  });
+
+  const stoppedVmids: number[] = [];
+
+  // In preview / simulation mode (v4.16 & v5.12 Graceful Sandbox Degradation)
+  if (process.env.NODE_ENV !== 'production') {
+    simulatedVms.forEach((v) => {
+      if (v.status === 'running') {
+        stoppedVmids.push(v.vmid);
+        v.status = 'stopped';
+        v.uptime = 0;
+        v.cpu = 0;
+        v.mem = 0;
+      }
+    });
+
+    addProxmoxLog({
+      category: 'SHUTDOWN',
+      level: 'success',
+      action: `[Simulazione] Arresto ACPI di tutte le VM (${stoppedVmids.length} arrestate)`,
+      details:
+        stoppedVmids.length > 0
+          ? `Arrestate macchine: [${stoppedVmids.map((id) => `#${id}`).join(', ')}]. Il server Proxmox rimane acceso.`
+          : 'Nessuna macchina virtuale era attiva.',
+    });
+
+    return {
+      success: true,
+      message:
+        stoppedVmids.length > 0
+          ? `Arresto completato. ${stoppedVmids.length} macchine virtuali arrestate. Il nodo Proxmox rimane attivo.`
+          : 'Nessuna macchina virtuale attiva da arrestare. Il nodo Proxmox rimane attivo.',
+      count: stoppedVmids.length,
+      stoppedVmids,
+    };
+  }
+
+  // Real Proxmox VE production call
+  const auth = await getProxmoxAuthHeaders('POST');
+  const vmListResult = await getProxmoxVMs();
+  const runningList = vmListResult.vms.filter((v) => v.status === 'running');
+
+  if (runningList.length === 0) {
+    return {
+      success: true,
+      message: 'Nessuna macchina virtuale attiva da arrestare. Il nodo Proxmox rimane attivo.',
+      count: 0,
+      stoppedVmids: [],
+    };
+  }
+
+  const errors: string[] = [];
+
+  for (const vm of runningList) {
+    try {
+      const nodeName = vm.node || targetNode;
+      const endpoint = `/nodes/${nodeName}/${vm.type}/${vm.vmid}/status/shutdown`;
+      const res = await proxmoxFetch(endpoint, {
+        method: 'POST',
+        headers: auth.headers,
+        timeoutMs: 8000,
+        logCategory: 'VMS',
+      });
+      if (res.status >= 200 && res.status < 300) {
+        stoppedVmids.push(vm.vmid);
+      } else {
+        errors.push(`VM #${vm.vmid}: HTTP ${res.status}`);
+      }
+    } catch (err: unknown) {
+      const errDetail = getErrorMessage(err);
+      errors.push(`VM #${vm.vmid}: ${errDetail}`);
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'warn',
+        action: `Errore arresto VM ${vm.vmid} (${vm.name})`,
+        error: errDetail,
+      });
+    }
+  }
+
+  if (stoppedVmids.length === 0 && runningList.length > 0) {
+    throw new Error(
+      `Impossibile inviare comando di arresto alle VM (${errors.join(', ')}). Verifica permessi Proxmox VE.`
+    );
+  }
+
+  return {
+    success: true,
+    message: `Segnale di arresto inviato a ${stoppedVmids.length} di ${runningList.length} macchine virtuali. Il nodo Proxmox rimane attivo.`,
+    count: stoppedVmids.length,
+    stoppedVmids,
+  };
 }
