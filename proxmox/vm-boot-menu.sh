@@ -7,8 +7,8 @@ TIMEOUT=15
 DEFAULT_CHOICE="1"
 
 # Indirizzo della Web App Unraid (Proxmox Control Center)
-WEBAPP_HOST="192.168.1.xxx"   # <-- Inserisci qui l'IP del tuo server Unraid
-WEBAPP_PORT="3008"
+WEBAPP_HOST="192.168.1.XXX"   # <-- Inserisci qui l'IP del tuo server Unraid
+WEBAPP_PORT="3000"
 
 # VM IDs
 VM_STABLE=100
@@ -56,10 +56,35 @@ spegni_tutte_le_vm() {
     else
         for vmid in $RUNNING_VMS; do
             NAME=$(qm config "$vmid" | awk '/^name:/ {print $2}')
-            echo "-> Invio segnale di spegnimento a VM $vmid (${NAME:-SenzaNome})..."
+            echo "-> Invio segnale soft-off (ACPI) a VM $vmid (${NAME:-SenzaNome})..."
             qm shutdown "$vmid"
+            
+            echo -n "-> Attesa rilascio risorse (HugePages e GPU) da parte della VM $vmid "
+            
+            # Inizializzazione contatore timeout
+            TIMEOUT_COUNT=0
+            MAX_TIMEOUT=60
+            
+            # Polling loop: attende finché lo stato non diventa 'stopped'
+            while [ "$(qm status "$vmid" | awk '{print $2}')" != "stopped" ]; do
+                sleep 1
+                echo -n "."
+                TIMEOUT_COUNT=$((TIMEOUT_COUNT + 1))
+                
+                if [ "$TIMEOUT_COUNT" -ge "$MAX_TIMEOUT" ]; then
+                    echo -e "\n[!] Timeout di $MAX_TIMEOUT secondi superato. Il Guest non risponde all'ACPI."
+                    echo "-> Esecuzione arresto forzato (qm stop)..."
+                    qm stop "$vmid"
+                    # Pausa extra per permettere al kernel di uccidere il processo QEMU
+                    sleep 3
+                    break
+                fi
+            done
+            echo " [Spegnimento Completato]"
         done
-        echo "Tutti i comandi di shutdown sono stati inviati."
+        # Pausa di assestamento per permettere al driver vfio-pci di ripulire i registri
+        echo "-> Pausa di assestamento driver PCI (3s)..."
+        sleep 3
     fi
     echo ""
 }
@@ -108,6 +133,10 @@ avvia_dual_vm() {
 
     echo ">> Avvio VM Stable ($VM_STABLE)..."
     qm start "$VM_STABLE"
+
+    echo ">> Attesa di 4 secondi per assestamento bus PCIe e driver VFIO..."
+    sleep 4
+
     echo ">> Avvio VM Gaming ($VM_GAMING)..."
     qm start "$VM_GAMING"
 }

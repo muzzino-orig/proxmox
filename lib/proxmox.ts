@@ -937,7 +937,179 @@ export function simulateServerPowerOn() {
 }
 
 /**
+ * Hardware Configuration Constants matching proxmox/vm-boot-menu.sh
+ */
+export const VM_HARDWARE_CONFIG = {
+  VM_STABLE: 100,
+  VM_GAMING: 105,
+  SLOT_GPU: 'hostpci0',
+  SLOT_USB_STABLE: 'usb0',
+  SLOT_USB_GAMING: 'usb0',
+  CORES_STABLE_HEAVY: 16,
+  CORES_STABLE_LIGHT: 4,
+  CORES_GAMING: 12,
+  RAM_STABLE_HEAVY: 55296, // MiB (~54 GB)
+  RAM_STABLE_LIGHT: 8192,  // MiB (8 GB)
+  RAM_GAMING: 47104,       // MiB (~46 GB)
+  GPU_CONFIG: 'mapping=NVIDIA,pcie=1,x-vga=1,romfile=RTX5070Ti.rom',
+  USB_BT_CONFIG: 'mapping=Bluetooth',
+  VGA_VIRTUAL: 'virtio',
+  VFIO_SETTLING_DELAY_MS: 4000, // 4-second delay for PCIe bus and VFIO driver settling in Dual VM
+  PCI_SETTLING_DELAY_MS: 3000,  // 3-second delay after all VMs stopped for vfio-pci register cleanup
+  SHUTDOWN_TIMEOUT_SEC: 60,     // 60-second polling timeout before forced qm stop
+} as const;
+
+/**
+ * Reconfigures a QEMU VM hardware parameters via Proxmox REST API (equivalent to `qm set`).
+ */
+export async function configureQemuVM(
+  targetNode: string,
+  vmid: number,
+  config: Record<string, string | number>,
+  deleteKeys?: string[]
+): Promise<boolean> {
+  const auth = await getProxmoxAuthHeaders('POST');
+
+  // 1. Delete slots if requested (e.g. hostpci0, usb0)
+  if (deleteKeys && deleteKeys.length > 0) {
+    try {
+      const deleteParams = new URLSearchParams({
+        delete: deleteKeys.join(','),
+      });
+      await proxmoxFetch(`/nodes/${targetNode}/qemu/${vmid}/config`, {
+        method: 'POST',
+        headers: auth.headers,
+        body: deleteParams.toString(),
+        timeoutMs: 8000,
+        logCategory: 'VMS',
+        skipLog: true,
+      });
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: `Hardware rilasciato da VM #${vmid}`,
+        details: `Slot eliminati: [${deleteKeys.join(', ')}]`,
+      });
+    } catch {
+      // Non-fatal if slots were not attached
+    }
+  }
+
+  // 2. Apply new hardware settings (cores, memory, hostpci0, usb0, vga)
+  if (Object.keys(config).length > 0) {
+    try {
+      const setParams = new URLSearchParams();
+      for (const [k, v] of Object.entries(config)) {
+        setParams.append(k, String(v));
+      }
+      const res = await proxmoxFetch(`/nodes/${targetNode}/qemu/${vmid}/config`, {
+        method: 'POST',
+        headers: auth.headers,
+        body: setParams.toString(),
+        timeoutMs: 8000,
+        logCategory: 'VMS',
+      });
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'success',
+        action: `Configurazione hardware applicata a VM #${vmid}`,
+        details: Object.entries(config)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(', '),
+      });
+      return res.status >= 200 && res.status < 300;
+    } catch (setErr: unknown) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'error',
+        action: `Errore configurazione hardware VM #${vmid}`,
+        error: getErrorMessage(setErr),
+      });
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Waits for a VM to transition to 'stopped' state (releasing HugePages and GPU).
+ * Mirrors vm-boot-menu.sh polling loop: if maxTimeoutSec is exceeded, executes forced stop (qm stop) with extra 3s pause.
+ */
+export async function waitVmStopped(
+  targetNode: string,
+  type: 'qemu' | 'lxc',
+  vmid: number,
+  maxTimeoutSec: number = VM_HARDWARE_CONFIG.SHUTDOWN_TIMEOUT_SEC
+): Promise<{ stopped: boolean; forced: boolean }> {
+  const auth = await getProxmoxAuthHeaders('GET');
+  const postAuth = await getProxmoxAuthHeaders('POST');
+  const startTime = Date.now();
+
+  addProxmoxLog({
+    category: 'VMS',
+    level: 'info',
+    action: `Attesa rilascio risorse (HugePages e GPU) da parte della VM #${vmid}`,
+    details: `Polling stato (fino a ${maxTimeoutSec}s)...`,
+  });
+
+  while (Date.now() - startTime < maxTimeoutSec * 1000) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const statusRes = await proxmoxFetch(`/nodes/${targetNode}/${type}/${vmid}/status/current`, {
+        method: 'GET',
+        headers: auth.headers,
+        timeoutMs: 3000,
+        skipLog: true,
+      });
+
+      if (statusRes.status === 200 && statusRes.data?.data?.status === 'stopped') {
+        const elapsedSec = Math.round((Date.now() - startTime) / 1000);
+        addProxmoxLog({
+          category: 'VMS',
+          level: 'success',
+          action: `VM #${vmid} arrestata con successo (ACPI)`,
+          details: `Risorse rilasciate dopo ${elapsedSec}s.`,
+        });
+        return { stopped: true, forced: false };
+      }
+    } catch {
+      // Continue polling on transient error
+    }
+  }
+
+  // Timeout reached: Execute forced stop (qm stop)
+  addProxmoxLog({
+    category: 'VMS',
+    level: 'warn',
+    action: `Timeout di ${maxTimeoutSec}s superato per VM #${vmid}. Il Guest non risponde all'ACPI.`,
+    details: 'Esecuzione arresto forzato (stop)...',
+  });
+
+  try {
+    await proxmoxFetch(`/nodes/${targetNode}/${type}/${vmid}/status/stop`, {
+      method: 'POST',
+      headers: postAuth.headers,
+      timeoutMs: 8000,
+      logCategory: 'VMS',
+    });
+  } catch (err: unknown) {
+    addProxmoxLog({
+      category: 'VMS',
+      level: 'error',
+      action: `Arresto forzato VM #${vmid} fallito`,
+      error: getErrorMessage(err),
+    });
+  }
+
+  // Extra pause for kernel to terminate QEMU process
+  await new Promise((r) => setTimeout(r, 3000));
+  return { stopped: true, forced: true };
+}
+
+/**
  * Applies a boot profile directly to active VMs when the Proxmox node is already online.
+ * Fully synchronized with proxmox/vm-boot-menu.sh hardware arbitration and settling pauses.
  */
 export async function applyBootProfileVMs(profileId: string): Promise<{
   success: boolean;
@@ -957,15 +1129,17 @@ export async function applyBootProfileVMs(profileId: string): Promise<{
   // In preview / simulation mode (v4.16 & v5.12 Graceful Sandbox Degradation)
   if (process.env.ENABLE_SIMULATION === 'true') {
     if (profileId === '1') {
-      // Profile 1: Windows Stable (VM 100 on, VM 105 off)
+      // Profile 1: Windows Stable Exclusive (VM 100 on, VM 105 off)
       simulatedVms.forEach((v) => {
-        if (v.vmid === 100) {
+        if (v.vmid === VM_HARDWARE_CONFIG.VM_STABLE) {
           v.status = 'running';
           v.uptime = 15;
+          v.cpus = VM_HARDWARE_CONFIG.CORES_STABLE_HEAVY;
+          v.maxmem = VM_HARDWARE_CONFIG.RAM_STABLE_HEAVY * 1024 * 1024;
           v.cpu = 0.12;
           v.mem = 12884901888;
-          startedVmids.push(100);
-        } else if (v.vmid === 105) {
+          startedVmids.push(VM_HARDWARE_CONFIG.VM_STABLE);
+        } else if (v.vmid === VM_HARDWARE_CONFIG.VM_GAMING) {
           v.status = 'stopped';
           v.uptime = 0;
           v.cpu = 0;
@@ -975,26 +1149,26 @@ export async function applyBootProfileVMs(profileId: string): Promise<{
     } else if (profileId === '2') {
       // Profile 2: Windows Stable + Gaming (VM 100 & 105 on)
       simulatedVms.forEach((v) => {
-        if (v.vmid === 100 || v.vmid === 105) {
+        if (v.vmid === VM_HARDWARE_CONFIG.VM_STABLE) {
           v.status = 'running';
           v.uptime = 15;
+          v.cpus = VM_HARDWARE_CONFIG.CORES_STABLE_LIGHT;
+          v.maxmem = VM_HARDWARE_CONFIG.RAM_STABLE_LIGHT * 1024 * 1024;
+          v.cpu = 0.08;
+          v.mem = 4294967296;
+          startedVmids.push(VM_HARDWARE_CONFIG.VM_STABLE);
+        } else if (v.vmid === VM_HARDWARE_CONFIG.VM_GAMING) {
+          v.status = 'running';
+          v.uptime = 11;
+          v.cpus = VM_HARDWARE_CONFIG.CORES_GAMING;
+          v.maxmem = VM_HARDWARE_CONFIG.RAM_GAMING * 1024 * 1024;
           v.cpu = 0.15;
           v.mem = 16106127360;
-          startedVmids.push(v.vmid);
+          startedVmids.push(VM_HARDWARE_CONFIG.VM_GAMING);
         }
       });
-    } else if (profileId === '3') {
-      // Profile 3: Desktop Linux Host (VM 100 & 105 off)
-      simulatedVms.forEach((v) => {
-        if (v.vmid === 100 || v.vmid === 105) {
-          v.status = 'stopped';
-          v.uptime = 0;
-          v.cpu = 0;
-          v.mem = 0;
-        }
-      });
-    } else if (profileId === '4' || profileId === '5') {
-      // Profiles 4/5: All VMs stopped
+    } else if (profileId === '3' || profileId === '4' || profileId === '5') {
+      // Profiles 3/4/5: All VMs stopped
       simulatedVms.forEach((v) => {
         v.status = 'stopped';
         v.uptime = 0;
@@ -1030,85 +1204,301 @@ export async function applyBootProfileVMs(profileId: string): Promise<{
   const findVm = (id: number) => vms.find((v) => v.vmid === id);
 
   if (profileId === '1') {
-    // Start VM 100
-    const vm100 = findVm(100);
+    // ---------------------------------------------------------
+    // Profilo 1: Windows Stable (Solo VM 100 - GPU + 16 Core)
+    // ---------------------------------------------------------
+
+    // 1. Spegni preventivamente VM 105 e VM 100 se attive (evita conflitti GPU, HugePages e RAM)
+    let hadActiveVmP1 = false;
+    const vm105 = findVm(VM_HARDWARE_CONFIG.VM_GAMING);
+    if (vm105 && vm105.status === 'running') {
+      hadActiveVmP1 = true;
+      const node105 = vm105.node || targetNode;
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: `Arresto preventivo VM ${VM_HARDWARE_CONFIG.VM_GAMING} prima dell'assegnazione GPU a VM 100`,
+      });
+      try {
+        await proxmoxFetch(
+          `/nodes/${node105}/${vm105.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_GAMING}/status/shutdown`,
+          {
+            method: 'POST',
+            headers: auth.headers,
+            timeoutMs: 8000,
+            logCategory: 'VMS',
+          }
+        );
+        await waitVmStopped(node105, vm105.type || 'qemu', VM_HARDWARE_CONFIG.VM_GAMING);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const vm100Current = findVm(VM_HARDWARE_CONFIG.VM_STABLE);
+    if (vm100Current && vm100Current.status === 'running') {
+      hadActiveVmP1 = true;
+      const node100 = vm100Current.node || targetNode;
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: `Arresto preventivo VM ${VM_HARDWARE_CONFIG.VM_STABLE} per riallocazione risorse (16 core / 54 GB)`,
+      });
+      try {
+        await proxmoxFetch(
+          `/nodes/${node100}/${vm100Current.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_STABLE}/status/shutdown`,
+          {
+            method: 'POST',
+            headers: auth.headers,
+            timeoutMs: 8000,
+            logCategory: 'VMS',
+          }
+        );
+        await waitVmStopped(node100, vm100Current.type || 'qemu', VM_HARDWARE_CONFIG.VM_STABLE);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    if (hadActiveVmP1) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: 'Pausa di assestamento driver PCI (3s)...',
+        details: 'Attesa pulizia registri vfio-pci prima della riassegnazione GPU.',
+      });
+      await new Promise((r) => setTimeout(r, VM_HARDWARE_CONFIG.PCI_SETTLING_DELAY_MS));
+    }
+
+    // 2. Rilascio GPU e Dongle Bluetooth da VM 105 (qm set 105 -delete hostpci0,usb0)
+    await configureQemuVM(targetNode, VM_HARDWARE_CONFIG.VM_GAMING, {}, [
+      VM_HARDWARE_CONFIG.SLOT_GPU,
+      VM_HARDWARE_CONFIG.SLOT_USB_GAMING,
+    ]);
+
+    // 3. Configurazione VM 100 (cores 16, memory 55296, GPU + BT, vga none)
+    await configureQemuVM(targetNode, VM_HARDWARE_CONFIG.VM_STABLE, {
+      cores: VM_HARDWARE_CONFIG.CORES_STABLE_HEAVY,
+      memory: VM_HARDWARE_CONFIG.RAM_STABLE_HEAVY,
+      [VM_HARDWARE_CONFIG.SLOT_GPU]: VM_HARDWARE_CONFIG.GPU_CONFIG,
+      [VM_HARDWARE_CONFIG.SLOT_USB_STABLE]: VM_HARDWARE_CONFIG.USB_BT_CONFIG,
+      vga: 'none',
+    });
+
+    // 4. Avvio della sola VM Stable (VM 100)
+    const vm100 = findVm(VM_HARDWARE_CONFIG.VM_STABLE);
     const node100 = vm100?.node || targetNode;
     const type100 = vm100?.type || 'qemu';
     try {
-      const res = await proxmoxFetch(`/nodes/${node100}/${type100}/100/status/start`, {
-        method: 'POST',
-        headers: auth.headers,
-        timeoutMs: 8000,
-        logCategory: 'VMS',
-      });
+      const res = await proxmoxFetch(
+        `/nodes/${node100}/${type100}/${VM_HARDWARE_CONFIG.VM_STABLE}/status/start`,
+        {
+          method: 'POST',
+          headers: auth.headers,
+          timeoutMs: 8000,
+          logCategory: 'VMS',
+        }
+      );
       if (res.status >= 200 && res.status < 300) {
-        startedVmids.push(100);
+        startedVmids.push(VM_HARDWARE_CONFIG.VM_STABLE);
       }
     } catch (err: unknown) {
       addProxmoxLog({
         category: 'VMS',
         level: 'warn',
-        action: 'Avvio VM 100 fallito',
+        action: `Avvio VM ${VM_HARDWARE_CONFIG.VM_STABLE} fallito`,
+        error: getErrorMessage(err),
+      });
+    }
+  } else if (profileId === '2') {
+    // ---------------------------------------------------------
+    // Profilo 2: Windows Stable & Gaming (Dual VM)
+    // ---------------------------------------------------------
+
+    // 1. Spegni preventivamente VM 100 e VM 105 se attive per consentire il rimodellamento hardware
+    let hadActiveVmP2 = false;
+    const vm100Current = findVm(VM_HARDWARE_CONFIG.VM_STABLE);
+    if (vm100Current && vm100Current.status === 'running') {
+      hadActiveVmP2 = true;
+      const node100 = vm100Current.node || targetNode;
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: `Arresto preventivo VM ${VM_HARDWARE_CONFIG.VM_STABLE} per rimozione GPU e ripartizione core`,
+      });
+      try {
+        await proxmoxFetch(
+          `/nodes/${node100}/${vm100Current.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_STABLE}/status/shutdown`,
+          {
+            method: 'POST',
+            headers: auth.headers,
+            timeoutMs: 8000,
+            logCategory: 'VMS',
+          }
+        );
+        await waitVmStopped(node100, vm100Current.type || 'qemu', VM_HARDWARE_CONFIG.VM_STABLE);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const vm105Current = findVm(VM_HARDWARE_CONFIG.VM_GAMING);
+    if (vm105Current && vm105Current.status === 'running') {
+      hadActiveVmP2 = true;
+      const node105 = vm105Current.node || targetNode;
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: `Arresto preventivo VM ${VM_HARDWARE_CONFIG.VM_GAMING} prima della riassegnazione GPU`,
+      });
+      try {
+        await proxmoxFetch(
+          `/nodes/${node105}/${vm105Current.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_GAMING}/status/shutdown`,
+          {
+            method: 'POST',
+            headers: auth.headers,
+            timeoutMs: 8000,
+            logCategory: 'VMS',
+          }
+        );
+        await waitVmStopped(node105, vm105Current.type || 'qemu', VM_HARDWARE_CONFIG.VM_GAMING);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    if (hadActiveVmP2) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'info',
+        action: 'Pausa di assestamento driver PCI (3s)...',
+        details: 'Attesa pulizia registri vfio-pci prima della nuova assegnazione hardware.',
+      });
+      await new Promise((r) => setTimeout(r, VM_HARDWARE_CONFIG.PCI_SETTLING_DELAY_MS));
+    }
+
+    // 2. Rilascio GPU e Dongle Bluetooth da VM 100 (qm set 100 -delete hostpci0,usb0)
+    await configureQemuVM(targetNode, VM_HARDWARE_CONFIG.VM_STABLE, {}, [
+      VM_HARDWARE_CONFIG.SLOT_GPU,
+      VM_HARDWARE_CONFIG.SLOT_USB_STABLE,
+    ]);
+
+    // 3. Configurazione VM 100 (4 Core, 8GB RAM, vga virtio)
+    await configureQemuVM(targetNode, VM_HARDWARE_CONFIG.VM_STABLE, {
+      cores: VM_HARDWARE_CONFIG.CORES_STABLE_LIGHT,
+      memory: VM_HARDWARE_CONFIG.RAM_STABLE_LIGHT,
+      vga: VM_HARDWARE_CONFIG.VGA_VIRTUAL,
+    });
+
+    // 4. Configurazione VM 105 (12 Core, 46GB RAM, GPU + BT, vga none)
+    await configureQemuVM(targetNode, VM_HARDWARE_CONFIG.VM_GAMING, {
+      cores: VM_HARDWARE_CONFIG.CORES_GAMING,
+      memory: VM_HARDWARE_CONFIG.RAM_GAMING,
+      [VM_HARDWARE_CONFIG.SLOT_GPU]: VM_HARDWARE_CONFIG.GPU_CONFIG,
+      [VM_HARDWARE_CONFIG.SLOT_USB_GAMING]: VM_HARDWARE_CONFIG.USB_BT_CONFIG,
+      vga: 'none',
+    });
+
+    // 5. Avvio VM Stable (100)
+    const vm100 = findVm(VM_HARDWARE_CONFIG.VM_STABLE);
+    const node100 = vm100?.node || targetNode;
+    try {
+      const res = await proxmoxFetch(
+        `/nodes/${node100}/${vm100?.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_STABLE}/status/start`,
+        {
+          method: 'POST',
+          headers: auth.headers,
+          timeoutMs: 8000,
+          logCategory: 'VMS',
+        }
+      );
+      if (res.status >= 200 && res.status < 300) {
+        startedVmids.push(VM_HARDWARE_CONFIG.VM_STABLE);
+      }
+    } catch (err: unknown) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'warn',
+        action: `Avvio VM ${VM_HARDWARE_CONFIG.VM_STABLE} fallito`,
         error: getErrorMessage(err),
       });
     }
 
-    // Stop VM 105 if currently running to guarantee exclusive GPU access
-    const vm105 = findVm(105);
-    if (vm105 && vm105.status === 'running') {
-      const node105 = vm105.node || targetNode;
-      const type105 = vm105.type || 'qemu';
-      try {
-        await proxmoxFetch(`/nodes/${node105}/${type105}/105/status/shutdown`, {
+    // 6. Attesa di 4 secondi per assestamento bus PCIe e driver VFIO (esattamente come in vm-boot-menu.sh!)
+    addProxmoxLog({
+      category: 'VMS',
+      level: 'info',
+      action: 'Attesa di 4 secondi per assestamento bus PCIe e driver VFIO...',
+      details: 'Pausa di sicurezza prima dell\'avvio della VM Gaming (#105)',
+    });
+    await new Promise((r) => setTimeout(r, VM_HARDWARE_CONFIG.VFIO_SETTLING_DELAY_MS));
+
+    // 6. Avvio VM Gaming (105)
+    const vm105 = findVm(VM_HARDWARE_CONFIG.VM_GAMING);
+    const node105 = vm105?.node || targetNode;
+    try {
+      const res = await proxmoxFetch(
+        `/nodes/${node105}/${vm105?.type || 'qemu'}/${VM_HARDWARE_CONFIG.VM_GAMING}/status/start`,
+        {
           method: 'POST',
           headers: auth.headers,
           timeoutMs: 8000,
           logCategory: 'VMS',
-        });
-      } catch {
-        // non-fatal
-      }
-    }
-  } else if (profileId === '2') {
-    // Start VM 100 and VM 105
-    for (const vmid of [100, 105]) {
-      const vm = findVm(vmid);
-      const node = vm?.node || targetNode;
-      const type = vm?.type || 'qemu';
-      try {
-        const res = await proxmoxFetch(`/nodes/${node}/${type}/${vmid}/status/start`, {
-          method: 'POST',
-          headers: auth.headers,
-          timeoutMs: 8000,
-          logCategory: 'VMS',
-        });
-        if (res.status >= 200 && res.status < 300) {
-          startedVmids.push(vmid);
         }
-      } catch (err: unknown) {
-        addProxmoxLog({
-          category: 'VMS',
-          level: 'warn',
-          action: `Avvio VM ${vmid} fallito`,
-          error: getErrorMessage(err),
-        });
+      );
+      if (res.status >= 200 && res.status < 300) {
+        startedVmids.push(VM_HARDWARE_CONFIG.VM_GAMING);
       }
+    } catch (err: unknown) {
+      addProxmoxLog({
+        category: 'VMS',
+        level: 'warn',
+        action: `Avvio VM ${VM_HARDWARE_CONFIG.VM_GAMING} fallito`,
+        error: getErrorMessage(err),
+      });
     }
+  } else if (profileId === '3') {
+    // ---------------------------------------------------------
+    // Profilo 3: Desktop Linux Host GUI (LightDM su host)
+    // ---------------------------------------------------------
+    await shutdownAllProxmoxVMs();
+    addProxmoxLog({
+      category: 'NODE',
+      level: 'info',
+      action: 'Profilo 3: Desktop Linux Host GUI selezionato',
+      details: 'Tutte le VM arrestate. Il servizio LightDM gestisce il monitor fisico dell\'host.',
+    });
+    return {
+      success: true,
+      message: 'Profilo [Opzione 3: Host GUI] applicato. Macchine virtuali arrestate.',
+      startedVmids: [],
+    };
+  } else if (profileId === '4') {
+    // ---------------------------------------------------------
+    // Profilo 4: Solo Shell Proxmox CLI (Nessuna VM)
+    // ---------------------------------------------------------
+    await shutdownAllProxmoxVMs();
+    addProxmoxLog({
+      category: 'NODE',
+      level: 'info',
+      action: 'Profilo 4: Shell Proxmox CLI selezionata',
+      details: 'Tutte le macchine virtuali arrestate per garantire minimo consumo e massima disponibilità console.',
+    });
+    return {
+      success: true,
+      message: 'Profilo [Opzione 4: Shell CLI] applicato. Macchine virtuali arrestate.',
+      startedVmids: [],
+    };
   } else if (profileId === '5') {
-    // Stop all active VMs
-    for (const vm of vms.filter((v) => v.status === 'running')) {
-      const node = vm.node || targetNode;
-      try {
-        await proxmoxFetch(`/nodes/${node}/${vm.type}/${vm.vmid}/status/shutdown`, {
-          method: 'POST',
-          headers: auth.headers,
-          timeoutMs: 8000,
-          logCategory: 'VMS',
-        });
-      } catch {
-        // non-fatal
-      }
-    }
+    // ---------------------------------------------------------
+    // Profilo 5: Spegni tutte le VM attive
+    // ---------------------------------------------------------
+    const shutdownRes = await shutdownAllProxmoxVMs();
+    return {
+      success: shutdownRes.success,
+      message: shutdownRes.message,
+      startedVmids: [],
+    };
   }
 
   return {
@@ -1123,6 +1513,11 @@ export async function applyBootProfileVMs(profileId: string): Promise<{
 
 /**
  * Triggers clean ACPI shutdown to all currently running VMs while keeping the Proxmox node online.
+ * Fully synchronized with spegni_tutte_le_vm in proxmox/vm-boot-menu.sh:
+ * - Sends ACPI shutdown
+ * - Polls up to 60 seconds until status becomes 'stopped' (HugePages & GPU released)
+ * - Forces qm stop if 60s timeout is exceeded
+ * - Pauses 3 seconds for PCI driver settling (vfio-pci register cleanup)
  */
 export async function shutdownAllProxmoxVMs(): Promise<{
   success: boolean;
@@ -1158,7 +1553,7 @@ export async function shutdownAllProxmoxVMs(): Promise<{
       action: `[Simulazione] Arresto ACPI di tutte le VM (${stoppedVmids.length} arrestate)`,
       details:
         stoppedVmids.length > 0
-          ? `Arrestate macchine: [${stoppedVmids.map((id) => `#${id}`).join(', ')}]. Il server Proxmox rimane acceso.`
+          ? `Arrestate macchine: [${stoppedVmids.map((id) => `#${id}`).join(', ')}]. Pausa assestamento PCI (3s) completata. Il server Proxmox rimane acceso.`
           : 'Nessuna macchina virtuale era attiva.',
     });
 
@@ -1166,7 +1561,7 @@ export async function shutdownAllProxmoxVMs(): Promise<{
       success: true,
       message:
         stoppedVmids.length > 0
-          ? `Arresto completato. ${stoppedVmids.length} macchine virtuali arrestate. Il nodo Proxmox rimane attivo.`
+          ? `Arresto completato. ${stoppedVmids.length} macchine virtuali arrestate. Assestamento driver PCI completato. Il nodo Proxmox rimane attivo.`
           : 'Nessuna macchina virtuale attiva da arrestare. Il nodo Proxmox rimane attivo.',
       count: stoppedVmids.length,
       stoppedVmids,
@@ -1181,7 +1576,7 @@ export async function shutdownAllProxmoxVMs(): Promise<{
   if (runningList.length === 0) {
     return {
       success: true,
-      message: 'Nessuna macchina virtuale attiva da arrestare. Il nodo Proxmox rimane attivo.',
+      message: 'Nessuna macchina virtuale attiva al momento. Il nodo Proxmox rimane attivo.',
       count: 0,
       stoppedVmids: [],
     };
@@ -1189,21 +1584,32 @@ export async function shutdownAllProxmoxVMs(): Promise<{
 
   const errors: string[] = [];
 
+  // 1. Invio segnale soft-off (ACPI) e attesa rilascio risorse (HugePages e GPU) con timeout 60s
   for (const vm of runningList) {
+    const nodeName = vm.node || targetNode;
     try {
-      const nodeName = vm.node || targetNode;
-      const endpoint = `/nodes/${nodeName}/${vm.type}/${vm.vmid}/status/shutdown`;
-      const res = await proxmoxFetch(endpoint, {
+      addProxmoxLog({
+        category: 'SHUTDOWN',
+        level: 'info',
+        action: `Invio segnale soft-off (ACPI) a VM #${vm.vmid} (${vm.name})`,
+        endpoint: `/api2/json/nodes/${nodeName}/${vm.type}/${vm.vmid}/status/shutdown`,
+      });
+
+      await proxmoxFetch(`/nodes/${nodeName}/${vm.type}/${vm.vmid}/status/shutdown`, {
         method: 'POST',
         headers: auth.headers,
         timeoutMs: 8000,
         logCategory: 'VMS',
       });
-      if (res.status >= 200 && res.status < 300) {
-        stoppedVmids.push(vm.vmid);
-      } else {
-        errors.push(`VM #${vm.vmid}: HTTP ${res.status}`);
-      }
+
+      // Polling loop fino a 'stopped' con fallback qm stop al timeout di 60s
+      await waitVmStopped(
+        nodeName,
+        vm.type || 'qemu',
+        vm.vmid,
+        VM_HARDWARE_CONFIG.SHUTDOWN_TIMEOUT_SEC
+      );
+      stoppedVmids.push(vm.vmid);
     } catch (err: unknown) {
       const errDetail = getErrorMessage(err);
       errors.push(`VM #${vm.vmid}: ${errDetail}`);
@@ -1216,6 +1622,15 @@ export async function shutdownAllProxmoxVMs(): Promise<{
     }
   }
 
+  // 2. Pausa di assestamento per permettere al driver vfio-pci di ripulire i registri (3s)
+  addProxmoxLog({
+    category: 'VMS',
+    level: 'info',
+    action: 'Pausa di assestamento driver PCI (3s)...',
+    details: 'Pulizia registri vfio-pci e rilascio HugePages completato.',
+  });
+  await new Promise((r) => setTimeout(r, VM_HARDWARE_CONFIG.PCI_SETTLING_DELAY_MS));
+
   if (stoppedVmids.length === 0 && runningList.length > 0) {
     throw new Error(
       `Impossibile inviare comando di arresto alle VM (${errors.join(', ')}). Verifica permessi Proxmox VE.`
@@ -1224,7 +1639,7 @@ export async function shutdownAllProxmoxVMs(): Promise<{
 
   return {
     success: true,
-    message: `Segnale di arresto inviato a ${stoppedVmids.length} di ${runningList.length} macchine virtuali. Il nodo Proxmox rimane attivo.`,
+    message: `Arresto completato per ${stoppedVmids.length} di ${runningList.length} macchine virtuali. Assestamento driver PCI completato. Il nodo Proxmox rimane attivo.`,
     count: stoppedVmids.length,
     stoppedVmids,
   };

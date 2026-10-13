@@ -83,8 +83,8 @@ export function ShutdownAllVMsModal({
                 Nessun arresto hardware del server
               </span>
               <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                Verrà inviato un segnale di spegnimento controllato (ACPI Shutdown) a tutte le{' '}
-                <strong>{count}</strong> macchine virtuali e container attivi. Il server Proxmox rimarrà
+                Verrà inviato un segnale di spegnimento soft-off (ACPI) a tutte le{' '}
+                <strong>{count}</strong> macchine virtuali con attesa rilascio risorse (HugePages e GPU fino a 60s, con arresto forzato di sicurezza se il guest non risponde) e pausa di assestamento driver PCI di 3s per ripulire i registri <code>vfio-pci</code>. Il server Proxmox rimarrà
                 acceso, operativo e raggiungibile in rete.
               </p>
             </div>

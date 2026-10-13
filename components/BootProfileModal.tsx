@@ -47,7 +47,7 @@ const BOOT_PROFILES: BootProfileOption[] = [
     id: '2',
     title: 'Windows Stable + Gaming (Dual VM)',
     subtitle: 'Lavoro in background + Gaming',
-    description: 'Esegue contemporaneamente la VM 100 (profilo light) e la VM 105 (profilo gaming con GPU).',
+    description: 'Esegue contemporaneamente la VM 100 (profilo light) e la VM 105 (profilo gaming con GPU) con sequenza temporizzata di 4s per assestamento bus PCIe e driver VFIO.',
     icon: <Gamepad2 className="w-5 h-5 text-cyan-400" />,
     badge: 'Dual Workload',
     badgeColor: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
