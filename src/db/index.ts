@@ -147,15 +147,15 @@ const isDatabaseConfigured = Boolean(
 );
 
 try {
-  if (!isDatabaseConfigured || process.env.NODE_ENV !== 'production') {
-    // In Preview or build mode: Graceful Sandbox Degradation
-    console.log('[DX Sandbox] Inizializzazione Mock Repository Pattern (DB Drizzle bypassato in anteprima)');
+  if (!isDatabaseConfigured || process.env.ENABLE_SIMULATION === 'true') {
+    // In Preview or fallback mode: Graceful Sandbox Degradation
+    console.log('[DB] Mock Repository Pattern attivo (DB Drizzle non configurato o ENABLE_SIMULATION=true)');
     db = createMockDb();
   } else {
     db = drizzle(getPool(), { schema });
   }
 } catch {
-  console.warn('[DX Sandbox] Connessione DB non disponibile — attivazione Mock Repository Pattern');
+  console.warn('[DB] Connessione DB non disponibile — attivazione Mock Repository Pattern');
   db = createMockDb();
 }
 

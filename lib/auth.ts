@@ -128,24 +128,8 @@ export async function validateCredentials(email: string, password: string): Prom
   const normalizedEmail = email.trim().toLowerCase();
   const configuredAdminEmail = env.INIT_ADMIN_EMAIL.toLowerCase();
 
-  // 1. Graceful Sandbox Degradation (v5.12 Section 7A & 7D):
-  // In development, preview, or cloud build mode, seamlessly authenticate mock credentials
-  if (process.env.NODE_ENV !== 'production' || !isDatabaseConfigured) {
-    if (
-      normalizedEmail === 'aaa@aaa.it' ||
-      normalizedEmail === configuredAdminEmail ||
-      (normalizedEmail.includes('@') && (password === '12345678' || password === env.INIT_ADMIN_PASSWORD))
-    ) {
-      return {
-        userId: 'preview-admin-user',
-        email: normalizedEmail,
-        role: 'admin',
-      };
-    }
-  }
-
-  // 2. Production Database Query
-  if (isDatabaseConfigured) {
+  // 1. Live Database Query (executes when DB is configured and not forced to simulation)
+  if (isDatabaseConfigured && process.env.ENABLE_SIMULATION !== 'true') {
     try {
       const userList = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
 
@@ -166,13 +150,29 @@ export async function validateCredentials(email: string, password: string): Prom
     }
   }
 
-  // 3. Fallback to configured admin credentials
+  // 2. Configured admin credentials fallback
   if (normalizedEmail === configuredAdminEmail && password === env.INIT_ADMIN_PASSWORD) {
     return {
       userId: 'admin-provisioned-root',
       email: configuredAdminEmail,
       role: 'admin',
     };
+  }
+
+  // 3. Graceful Sandbox Degradation:
+  // In development/preview when database is not configured or simulation mode is explicitly enabled
+  if (!isDatabaseConfigured || process.env.ENABLE_SIMULATION === 'true') {
+    if (
+      normalizedEmail === 'aaa@aaa.it' ||
+      normalizedEmail === configuredAdminEmail ||
+      (normalizedEmail.includes('@') && (password === '12345678' || password === env.INIT_ADMIN_PASSWORD))
+    ) {
+      return {
+        userId: 'preview-admin-user',
+        email: normalizedEmail,
+        role: 'admin',
+      };
+    }
   }
 
   return null;

@@ -44,6 +44,9 @@ const envSchema = z.object({
   PROXMOX_MAC_ADDRESS: z.string().default('C8:7F:54:A9:1D:12'),
   PROXMOX_WOL_BROADCAST: z.string().default('192.168.1.255'),
   PROXMOX_SSL_INSECURE: z.coerce.boolean().default(true),
+
+  // Simulation Mode Flag (default false: development & production connect to live LAN resources)
+  ENABLE_SIMULATION: z.coerce.boolean().default(false),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

@@ -9,7 +9,11 @@
   2. *Host Hypervisor Plane:* Bare-metal shell orchestrator (`proxmox/vm-boot-menu.sh`) executing on the physical Proxmox VE host at system boot.
 - **CI/CD Pipeline:** Cloud Build & PullOps via GitHub Container Registry (`ghcr.io/muzzino-orig/proxmox:latest`).
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
-- **English-Only Standard:** In accordance with Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
+- **Core Documentation Suite:**
+  - [`README.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/README.md): Project overview, features, quick start, and environment specifications.
+  - [`ARCHITECTURE.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/ARCHITECTURE.md): Deep-dive distributed system architecture, dual-plane model, IOMMU passthrough arbitration, and network security.
+  - [`MASTER_SYSTEM_INSTRUCTIONS.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/MASTER_SYSTEM_INSTRUCTIONS.md): Authoritative non-negotiable directives, engineering standards, and ready-to-use LLM system prompt block.
+  - [`AI_CONTEXT.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/AI_CONTEXT.md): Continuous memory blueprint and architectural changelog.
 
 ## 2. Repository Layout & Separation of Concerns
 ```text
@@ -17,7 +21,7 @@
 │   ├── api/proxmox/boot-profile/    # Bi-directional boot staging endpoint
 │   └── ...                          # Auth, diagnostics, telemetry routes
 ├── components/                      # React UI presentation & interactive modals
-│   ├── BootProfileModal.tsx         # Pre-boot hardware selection modal
+│   ├── BootProfilesModal.tsx        # Pre-boot hardware selection modal
 │   └── ...
 ├── lib/                             # Core business logic, auth, memory loggers
 │   ├── bootProfile.ts               # In-memory volatile profile staging (TTL: 10m)
@@ -28,10 +32,14 @@
 │   ├── init-db.js
 │   ├── migrate.js
 │   └── seed-admin.js
+├── src/
+│   └── env.ts                       # Fail-fast Zod environment schema
 ├── Dockerfile                       # 3-Stage Deps Injection build (ignores /proxmox)
 ├── docker-compose.yml               # Generic Linux / Unraid deployment
-└── proxmox.xml                      # Native Unraid Community Apps template
-
+├── proxmox.xml                      # Native Unraid Community Apps template
+├── README.md                        # Project landing & quickstart guide
+├── ARCHITECTURE.md                  # Comprehensive system architecture specifications
+└── MASTER_SYSTEM_INSTRUCTIONS.md    # Master AI and developer governance instructions
 ```
 
 ## 3. Docker Architecture: 3-Stage Deps Injection & Non-Root Security
@@ -148,6 +156,7 @@
     - Replaced HTTP 502 with HTTP 500 on catch in `/api/proxmox/vms/shutdown-all/route.ts` to prevent intermediate edge proxies/reverse proxies from intercepting responses with custom HTML Bad Gateway error pages.
     - Hardened frontend fetch handlers in `app/page.tsx` (`handleShutdownAllVms`, `handleStartVmsWithProfile`, `handleSendWoLWithProfile`, `handleShutdownNode`) with `contentType.includes('application/json')` guards to safely parse server errors without throwing JSON syntax exceptions.
 * **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
+* **Dual-Mode Operation & Google AI Studio Mandate:** In local development and production, the system connects directly to live homelab resources (Proxmox VE, PostgreSQL, LAN WoL). However, when executed or previewed within **Google AI Studio**, `ENABLE_SIMULATION=true` MUST be set to prevent TCP timeouts to unreachable RFC1918 private LAN endpoints and to activate the in-memory simulation engine.
 * **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
 
 

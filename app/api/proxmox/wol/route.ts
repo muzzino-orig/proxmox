@@ -21,7 +21,7 @@ export async function POST() {
       ports: [9, 7],
     });
 
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.ENABLE_SIMULATION === 'true') {
       simulateServerPowerOn();
     }
 

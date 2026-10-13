@@ -99,7 +99,7 @@ const httpsAgent = new https.Agent({
 const defaultServerState = {
   isPoweredOn: true, // Default to true in Preview for instant rich visual Vibe Coding experience!
   bootStartedAt: Date.now() - 14200 * 1000,
-  lanUnreachable: true,
+  lanUnreachable: process.env.ENABLE_SIMULATION === 'true',
 };
 
 const defaultSimulatedVms: ProxmoxVM[] = [
@@ -230,8 +230,8 @@ export async function proxmoxFetch(
     skipLog?: boolean;
   } = {}
 ): Promise<{ status: number; data: any; headers: any; durationMs: number }> {
-  if (process.env.NODE_ENV !== 'production' && simulatedServerState.lanUnreachable) {
-    throw new Error('LAN simulation mode active');
+  if (process.env.ENABLE_SIMULATION === 'true') {
+    throw new Error('LAN simulation mode active (ENABLE_SIMULATION=true)');
   }
 
   const host = getBaseHost();
@@ -514,7 +514,7 @@ export async function checkProxmoxPublicStatus(): Promise<ProxmoxPublicStatus> {
       isSimulated: false,
     };
   } catch (err: unknown) {
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.ENABLE_SIMULATION === 'true') {
       const isPower = simulatedServerState.isPoweredOn;
       const uptimeSec = isPower ? Math.floor((Date.now() - simulatedServerState.bootStartedAt) / 1000) : 0;
       return {
@@ -754,7 +754,7 @@ export async function getProxmoxVMs(): Promise<{
       error: getErrorMessage(err),
     });
 
-    if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
+    if (process.env.ENABLE_SIMULATION === 'true' && simulatedServerState.isPoweredOn) {
       return {
         vms: simulatedVms.map((v) => ({ ...v })),
         isSimulated: true,
@@ -847,7 +847,7 @@ export async function getProxmoxNodeStatus(): Promise<ProxmoxNodeStatus> {
       error: getErrorMessage(err),
     });
 
-    if (process.env.NODE_ENV !== 'production' && simulatedServerState.isPoweredOn) {
+    if (process.env.ENABLE_SIMULATION === 'true' && simulatedServerState.isPoweredOn) {
       return {
         node: targetNode,
         online: true,
@@ -913,7 +913,7 @@ export async function shutdownProxmoxNode(): Promise<{ success: boolean; message
 
     throw new Error(`Errore spegnimento nodo (HTTP ${res.status}): ${res.data?.message || 'Comando rifiutato'}`);
   } catch (err: unknown) {
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.ENABLE_SIMULATION === 'true') {
       simulatedServerState.isPoweredOn = false;
       simulatedServerState.bootStartedAt = 0;
       cachedTicket = null;
@@ -955,7 +955,7 @@ export async function applyBootProfileVMs(profileId: string): Promise<{
   const startedVmids: number[] = [];
 
   // In preview / simulation mode (v4.16 & v5.12 Graceful Sandbox Degradation)
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.ENABLE_SIMULATION === 'true') {
     if (profileId === '1') {
       // Profile 1: Windows Stable (VM 100 on, VM 105 off)
       simulatedVms.forEach((v) => {
@@ -1141,7 +1141,7 @@ export async function shutdownAllProxmoxVMs(): Promise<{
   const stoppedVmids: number[] = [];
 
   // In preview / simulation mode (v4.16 & v5.12 Graceful Sandbox Degradation)
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.ENABLE_SIMULATION === 'true') {
     simulatedVms.forEach((v) => {
       if (v.status === 'running') {
         stoppedVmids.push(v.vmid);
