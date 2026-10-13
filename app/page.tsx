@@ -20,9 +20,6 @@ const BootProfileModal = dynamic(
   { ssr: false }
 );
 
-// boot profile
-const [isBootProfileModalOpen, setIsBootProfileModalOpen] = useState<boolean>(false);
-
 const NodeDetailsModal = dynamic(
   () => import('@/components/NodeDetailsModal').then((mod) => mod.NodeDetailsModal),
   { ssr: false }
@@ -66,6 +63,9 @@ export default function HomePage() {
   const [secondsUntilNextPoll, setSecondsUntilNextPoll] = useState<number>(POLL_INTERVAL_SECONDS);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
+  // boot profile
+  const [isBootProfileModalOpen, setIsBootProfileModalOpen] = useState<boolean>(false);
+  
   // Modals & Action progress
   const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
   const [isNodeDetailsModalOpen, setIsNodeDetailsModalOpen] = useState<boolean>(false);
