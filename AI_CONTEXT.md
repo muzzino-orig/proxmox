@@ -1,6 +1,5 @@
 # AI Context Blueprint — Proxmox Control Center
 
-
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
@@ -12,8 +11,8 @@
 - **Target Host:** Unraid OS behind reverse proxy (HAProxy / NPM / Traefik) on host port `3008:3000`.
 - **English-Only Standard:** In accordance with Global Directive 10A, all code, variable names, inline comments, markdown documentation, and commit messages are strictly written in English.
 
-
 ## 2. Repository Layout & Separation of Concerns
+```text
 ├── app/                             # Next.js App Router (UI, layouts, API endpoints)
 │   ├── api/proxmox/boot-profile/    # Bi-directional boot staging endpoint
 │   └── ...                          # Auth, diagnostics, telemetry routes
@@ -32,7 +31,6 @@
 ├── Dockerfile                       # 3-Stage Deps Injection build (ignores /proxmox)
 ├── docker-compose.yml               # Generic Linux / Unraid deployment
 └── proxmox.xml                      # Native Unraid Community Apps template
-
 
 ## 3. Docker Architecture: 3-Stage Deps Injection & Non-Root Security
 * **Bulletproof 3-Stage Architecture:** Eliminates fragile trace-anchors in favor of explicit production dependency isolation, maintaining a lean sub-150MB footprint.
@@ -54,7 +52,6 @@
 3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
 4. `node server.js` (Next.js Standalone Runner)
 
-
 ## 4. Universal PullOps & Automated Custom App Store
 * **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
 * Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
@@ -67,7 +64,6 @@
 * Exposes WebUI port `3008:3000` (Multi-project safeness: avoids default 3000 collision).
 * Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
-
 ## 5. GitOps Cloud Pipeline & Root-Only Path Rule
 * **Workflow (`.github/workflows/docker-publish.yml`):**
 * **TASK 1 (Cloud Image Build):**
@@ -78,7 +74,6 @@
 * **ROOT-ONLY PATH RULE (v5.12 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
 * Creating subfolders (such as `/templates`) or duplicating the file is strictly forbidden, eliminating CI/CD duplication bugs and template lookup failures in Unraid CA.
 * Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
-
 
 ## 6. Dual-Sided Interface Contract: Web App <-> Proxmox Host
 * **The Contractual Bridge:** The Web Control Center and the Proxmox boot orchestrator (`proxmox/vm-boot-menu.sh`) MUST remain strictly synchronized on profile definitions, numeric keys, and hardware expectations.
@@ -97,7 +92,6 @@
 4. *Atomic Consumption & Fast Boot:* If a profile key is returned, the Web App immediately consumes and deletes it from memory (preventing replay on subsequent reboots). The script bypasses the 15-second timeout and executes the matching `qm` routine.
 5. *Fail-Safe Graceful Fallback:* If Unraid is unreachable, the network is initializing, or the physical power button was pressed manually, the script times out silently and falls back to local Option `1`.
 
-
 ## 7. Proxmox VE Integration & Resolution of HTTP 501
 * **Fast Probe Connectivity:** `checkProxmoxPublicStatus()` probes `GET /` to verify server reachability in 2–8ms, avoiding the 3000ms anti-bruteforce delay of unauthenticated `/api2/json/version`.
 * **Proxmox pveproxy HTTP 501 Fix:** Strict `Content-Length` header calculation in `proxmoxFetch` for all POST/PUT requests to prevent chunked transfer encoding (`Transfer-Encoding: chunked`) rejected by pveproxy.
@@ -112,7 +106,6 @@
 * **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):** All operational traces are stored **strictly in RAM** with a hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**. Zero writes to disk.
 * **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento").
 * **Post-Login Phase (Authenticated):** Unlocks full technical telemetry, VM status list, node metrics, WoL profile staging, and ACPI shutdown controls.
-
 
 ## 8. Master System Instructions Compliance & PWA Optimization
 * **Pillar 1: Valid Manifest:** `app/manifest.ts` with `display: 'standalone'` and 192x192, 512x512, maskable icons.
