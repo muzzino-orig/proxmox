@@ -32,6 +32,8 @@
 ├── docker-compose.yml               # Generic Linux / Unraid deployment
 └── proxmox.xml                      # Native Unraid Community Apps template
 
+```
+
 ## 3. Docker Architecture: 3-Stage Deps Injection & Non-Root Security
 * **Bulletproof 3-Stage Architecture:** Eliminates fragile trace-anchors in favor of explicit production dependency isolation, maintaining a lean sub-150MB footprint.
 * **Stage 1 (deps):**
