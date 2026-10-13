@@ -14,6 +14,15 @@ const ShutdownConfirmationModal = dynamic(
   { ssr: false }
 );
 
+// boot profile
+const BootProfileModal = dynamic(
+  () => import('@/components/BootProfileModal').then((mod) => mod.BootProfileModal),
+  { ssr: false }
+);
+
+// boot profile
+const [isBootProfileModalOpen, setIsBootProfileModalOpen] = useState<boolean>(false);
+
 const NodeDetailsModal = dynamic(
   () => import('@/components/NodeDetailsModal').then((mod) => mod.NodeDetailsModal),
   { ssr: false }
@@ -219,28 +228,31 @@ export default function HomePage() {
     performRefresh();
   };
 
-  // Handle Wake-on-LAN dispatch
-  const handleSendWoL = async () => {
-    setIsWolInProgress(true);
-    showNotification('success', `Magic Packet WoL inviato a ${macAddress}. Il server si sta avviando...`);
-
-    try {
-      const res = await fetch('/api/proxmox/wol', { method: 'POST' });
-      const data = await res.json();
-
-      if (res.ok) {
-        showNotification('success', data.message || 'Pacchetto WoL trasmesso alla rete LAN!');
-        // Trigger fast polling to detect boot
-        performRefresh();
-      } else {
-        showNotification('error', data.error || 'Invio Wake-on-LAN fallito');
-        setIsWolInProgress(false);
-      }
-    } catch (err: any) {
-      showNotification('error', `Errore WoL: ${err.message}`);
+  // Handle Wake-on-LAN dispatch with profile
+  const handleSendWoLWithProfile = async (profileId: string) => {
+  setIsWolInProgress(true);
+  try {
+    const res = await fetch('/api/proxmox/boot-profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: profileId, sendWol: true }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      showNotification(
+        'success',
+        `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
+      );
+      performRefresh();
+    } else {
+      showNotification('error', data.error || 'Errore invio WoL');
       setIsWolInProgress(false);
     }
-  };
+  } catch (err: any) {
+    showNotification('error', `Errore WoL: ${err.message}`);
+    setIsWolInProgress(false);
+  }
+};
 
   // Handle ACPI Shutdown dispatch
   const handleShutdownNode = async () => {
@@ -339,7 +351,7 @@ export default function HomePage() {
           broadcastIp={broadcastAddress}
           isAuthenticated={isAuthenticated}
           isWolInProgress={isWolInProgress}
-          onTriggerWol={handleSendWoL}
+          onOpenWolModal={() => setIsBootProfileModalOpen(true)}
           onOpenShutdownModal={() => setIsShutdownModalOpen(true)}
           onOpenNodeDetails={() => setIsNodeDetailsModalOpen(true)}
           onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
@@ -416,11 +428,18 @@ export default function HomePage() {
         initialTab={diagnosticsInitialTab}
       />
 
+      <BootProfileModal
+        isOpen={isBootProfileModalOpen}
+        onClose={() => setIsBootProfileModalOpen(false)}
+        onConfirm={handleSendWoLWithProfile}
+        macAddress={macAddress}
+      />
+
       {/* Footer */}
       <footer className="border-t border-slate-900 bg-slate-950 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p>
-            Proxmox Control Center • Architettura Unraid Enterprise v4.12 Hardened (Porta 3008)
+            Proxmox Control Center • v5.12
           </p>
           <p className="font-mono text-[11px] text-slate-600">
             {isAuthenticated && publicStatus.host ? (
