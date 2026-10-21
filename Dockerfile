@@ -9,7 +9,7 @@
 # STAGE 1: Pristine Production Dependencies (deps)
 # Generates production-only node_modules without bloated dev-tools
 # ==============================================================================
-FROM node:lts-alpine AS deps
+FROM --platform=$BUILDPLATFORM node:lts-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
@@ -19,7 +19,7 @@ RUN npm install --omit=dev --no-fund --no-audit
 # STAGE 2: Cloud Builder (builder)
 # Compiles Next.js standalone application with full dependencies
 # ==============================================================================
-FROM node:lts-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:lts-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
