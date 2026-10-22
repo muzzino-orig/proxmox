@@ -13,7 +13,8 @@ FROM --platform=$BUILDPLATFORM node:lts-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm install --omit=dev --no-fund --no-audit
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --omit=dev --no-fund --no-audit
 
 # ==============================================================================
 # STAGE 2: Cloud Builder (builder)
@@ -23,7 +24,8 @@ FROM --platform=$BUILDPLATFORM node:lts-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm install --no-fund --no-audit
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-fund --no-audit
 
 # Ensure public folder exists before compilation
 RUN mkdir -p /app/public
@@ -31,7 +33,8 @@ COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
-RUN npm run build
+RUN --mount=type=cache,target=/app/.next/cache \
+    npm run build
 
 # ==============================================================================
 # STAGE 3: Hardened Production Runner (runner)
