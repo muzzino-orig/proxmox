@@ -72,9 +72,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
 # This overrides Next.js NFT and guarantees bulletproof module resolution for scripts/migrate.js.
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
 
-# 3. Entrypoint setup with non-root ownership
-COPY entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh && chown -R nextjs:nodejs /app
+# 3. Entrypoint setup with non-root ownership (single layer, no duplicate copy-up)
+COPY --chown=nextjs:nodejs --chmod=755 entrypoint.sh ./entrypoint.sh
 
 # Switch to non-root user before execution
 USER nextjs
