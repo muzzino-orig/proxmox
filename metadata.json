@@ -1,8 +1,0 @@
-{
-  "name": "Proxmox Control Center",
-  "description": "Pannello di controllo remoto per Proxmox VE con Wake-on-LAN, monitoraggio stato nodo e visualizzazione VM in tempo reale.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

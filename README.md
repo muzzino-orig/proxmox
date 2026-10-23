@@ -141,10 +141,8 @@ To prevent hardware lockups caused by sharing a single physical PCIe GPU (e.g. R
 ├── src/
 │   └── env.ts                     # Fail-fast Zod environment validation with fallbacks
 ├── .env.example                   # Environment configuration template
-├── AI_CONTEXT.md                  # Continuous architectural memory blueprint
-├── ARCHITECTURE.md                # Comprehensive system architecture document
-├── MASTER_SYSTEM_INSTRUCTIONS.md  # Master rules and constraints for AI coding agents
-├── GEMINI.md                      # Native AGY system rules and directives
+├── GEMINI.md                      # Authoritative AGY system rules and directives
+├── ARCHITECTURE.md                # Comprehensive system architecture specifications
 ├── Dockerfile                     # Lean multi-stage build (<220MB standalone, ignores /proxmox)
 ├── docker-compose.yml             # PullOps deployment configuration
 ├── entrypoint.sh                  # Synchronous zero-touch container startup script
@@ -283,9 +281,7 @@ To enable automatic profile consumption at early boot:
 
 When modifying or extending this codebase, all developers and AI assistants **MUST** review and adhere to:
 - [`GEMINI.md`](GEMINI.md): Authoritative system rules and engineering directives for Antigravity (AGY).
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): Comprehensive architectural deep dive.
-- [`MASTER_SYSTEM_INSTRUCTIONS.md`](MASTER_SYSTEM_INSTRUCTIONS.md): Strict rules for AI coding assistants and developers.
-- [`AI_CONTEXT.md`](AI_CONTEXT.md): Continuous memory blueprint and changelog.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): Comprehensive system architecture specifications.
 
 ---
 

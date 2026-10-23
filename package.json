@@ -1,5 +1,5 @@
 {
-  "name": "ai-studio-applet",
+  "name": "proxmox-manager",
   "version": "0.1.0",
   "private": true,
   "allowScripts": {
