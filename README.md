@@ -116,13 +116,13 @@ To prevent hardware lockups caused by sharing a single physical PCIe GPU (e.g. R
 │   ├── manifest.ts                # Web App Manifest (standalone PWA)
 │   └── page.tsx                   # Master interactive management dashboard
 ├── components/
-│   ├── BootProfilesModal.tsx      # Pre-boot hardware profile selection modal
+│   ├── BootProfileModal.tsx       # Pre-boot hardware profile selection modal
 │   ├── DiagnosticsModal.tsx       # Live in-memory network & API diagnostics trace
-│   ├── HardwareStatus.tsx         # Node CPU, RAM, Uptime, KSM telemetry cards
 │   ├── NodeDetailsModal.tsx       # Detailed host kernel & cluster inspection modal
 │   ├── ServerStatusBar.tsx        # Power status header, quick actions, WoL trigger
 │   ├── ShutdownAllVMsModal.tsx    # Controlled ACPI shutdown modal for all VMs
-│   └── VMCard.tsx                 # Individual VM power controls and resource meters
+│   ├── ShutdownConfirmationModal.tsx # Host ACPI shutdown confirmation modal
+│   └── VMList.tsx                 # VM list, status cards, and workload power controls
 ├── lib/
 │   ├── auth.ts                    # JWT signing, sliding session cookies, brute-force guard
 │   ├── bootProfile.ts             # In-memory volatile profile staging (10-minute TTL)
@@ -144,7 +144,8 @@ To prevent hardware lockups caused by sharing a single physical PCIe GPU (e.g. R
 ├── AI_CONTEXT.md                  # Continuous architectural memory blueprint
 ├── ARCHITECTURE.md                # Comprehensive system architecture document
 ├── MASTER_SYSTEM_INSTRUCTIONS.md  # Master rules and constraints for AI coding agents
-├── Dockerfile                     # 3-Stage hardened Dockerfile with deps injection
+├── GEMINI.md                      # Native AGY system rules and directives
+├── Dockerfile                     # Lean multi-stage build (<220MB standalone, ignores /proxmox)
 ├── docker-compose.yml             # PullOps deployment configuration
 ├── entrypoint.sh                  # Synchronous zero-touch container startup script
 ├── next.config.ts                 # Next.js standalone output configuration
@@ -281,6 +282,7 @@ To enable automatic profile consumption at early boot:
 ## Contributing & Development Governance
 
 When modifying or extending this codebase, all developers and AI assistants **MUST** review and adhere to:
+- [`GEMINI.md`](GEMINI.md): Authoritative system rules and engineering directives for Antigravity (AGY).
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): Comprehensive architectural deep dive.
 - [`MASTER_SYSTEM_INSTRUCTIONS.md`](MASTER_SYSTEM_INSTRUCTIONS.md): Strict rules for AI coding assistants and developers.
 - [`AI_CONTEXT.md`](AI_CONTEXT.md): Continuous memory blueprint and changelog.

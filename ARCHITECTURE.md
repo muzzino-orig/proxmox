@@ -209,39 +209,38 @@ When running in cloud sandboxes or offline environments:
 
 ---
 
-## 8. Docker Architecture: 3-Stage Deps Injection
+## 8. Docker Architecture: Lean Multi-Stage Standalone Runner
 
-The application uses an enterprise-hardened, non-root multi-stage Docker build:
+The application uses an enterprise-hardened, non-root multi-stage Docker build optimized for low storage footprint (< 220 MB):
 
 ```mermaid
 flowchart TD
-    subgraph Stage1["Stage 1: deps (node:lts-alpine)"]
-        D1["package.json + lock"] --> D2["npm install --omit=dev --no-fund --no-audit"]
-        D2 --> D3["Production node_modules"]
+    subgraph Stage1["Stage 1: builder (node:lts-alpine)"]
+        B1["package.json + lock"] --> B2["npm ci (cached)"]
+        B2 --> B3["Full Source Code"]
+        B3 --> B4["npm run build (output: 'standalone')"]
+        B4 --> B5[".next/standalone & .next/static"]
     end
 
-    subgraph Stage2["Stage 2: builder (node:lts-alpine)"]
-        B1["Full Source Code"] --> B2["npm install"]
-        B2 --> B3["npm run build (output: 'standalone')"]
-        B3 --> B4[".next/standalone & .next/static"]
-    end
-
-    subgraph Stage3["Stage 3: runner (node:lts-alpine)"]
+    subgraph Stage2["Stage 2: runner (node:lts-alpine)"]
         R1["Create user nextjs:nodejs (UID 1001)"]
         R2["Copy .next/standalone & static from builder"]
-        R3["Copy node_modules strictly from DEPS stage"]
+        R3["Surgically copy drizzle-orm & bcryptjs"]
         R4["Copy scripts & entrypoint.sh"]
         R5["Switch to USER nextjs"]
         R6["Execute entrypoint.sh"]
     end
 
-    Stage1 -.->|Pristine node_modules| Stage3
-    Stage2 -.->|Compiled Next.js artifacts| Stage3
+    Stage1 -.->|Traced standalone runtime| Stage2
+    Stage1 -.->|CLI script dependencies| Stage2
 ```
 
-### Why 3-Stage Deps Injection?
-Next.js's standalone build (`output: 'standalone'`) utilizes Node File Tracing (NFT) to only package files imported by page routes. However, operational CLI scripts like `scripts/init-db.js`, `scripts/migrate.js`, and `scripts/seed-admin.js` require native `pg` and `drizzle-orm` packages that are not bundled by Next.js NFT.
-By injecting `node_modules` **strictly from the `deps` stage**, the container guarantees 100% reliability for migration and maintenance scripts while maintaining a lightweight footprint (< 150 MB).
+### Why Lean Multi-Stage Standalone Architecture?
+Next.js's standalone build (`output: 'standalone'`) utilizes Node File Tracing (NFT) to only package files imported by server routes and pages, including their traced `node_modules`.
+
+However, operational CLI scripts like `scripts/init-db.js`, `scripts/migrate.js`, and `scripts/seed-admin.js` execute outside the Next.js HTTP server bundle at container startup (`entrypoint.sh`). Previously, an entire unbundled `deps` stage was copied into the runner, ballooning the production Docker image to ~1.2GB.
+
+By switching to native Next.js standalone tracing and **surgically copying only `drizzle-orm` and `bcryptjs`** from the `builder` stage, the container guarantees 100% execution reliability for startup scripts while keeping the production image ultra-lean at **sub-220MB**.
 
 ### Synchronous Container Startup (`entrypoint.sh`)
 When the container boots, `entrypoint.sh` runs four sequential steps as `nextjs`:

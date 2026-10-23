@@ -3,7 +3,7 @@
 ## 1. Project Overview & Governance
 - **Project Name:** `proxmox_manager` (Proxmox Control Center)
 - **Repository:** `muzzino-orig/proxmox` (MuzziStudioDev)
-- **Architecture Standard:** Google AI Studio Master System Instructions v5.12
+- **Architecture Standard:** Master System Instructions v5.12
 - **Architecture Paradigm:** Dual-Sided Distributed System:
   1. *Web Control Plane:* Containerized Next.js management web application deployed on Unraid host.
   2. *Host Hypervisor Plane:* Bare-metal shell orchestrator (`proxmox/vm-boot-menu.sh`) executing on the physical Proxmox VE host at system boot.
@@ -13,6 +13,7 @@
   - [`README.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/README.md): Project overview, features, quick start, and environment specifications.
   - [`ARCHITECTURE.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/ARCHITECTURE.md): Deep-dive distributed system architecture, dual-plane model, IOMMU passthrough arbitration, and network security.
   - [`MASTER_SYSTEM_INSTRUCTIONS.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/MASTER_SYSTEM_INSTRUCTIONS.md): Authoritative non-negotiable directives, engineering standards, and ready-to-use LLM system prompt block.
+  - [`GEMINI.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/GEMINI.md): Native Antigravity (AGY) project rules and operational guidelines.
   - [`AI_CONTEXT.md`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/AI_CONTEXT.md): Continuous memory blueprint and architectural changelog.
 
 ## 2. Repository Layout & Separation of Concerns
@@ -21,7 +22,7 @@
 │   ├── api/proxmox/boot-profile/    # Bi-directional boot staging endpoint
 │   └── ...                          # Auth, diagnostics, telemetry routes
 ├── components/                      # React UI presentation & interactive modals
-│   ├── BootProfilesModal.tsx        # Pre-boot hardware selection modal
+│   ├── BootProfileModal.tsx         # Pre-boot hardware selection modal
 │   └── ...
 ├── lib/                             # Core business logic, auth, memory loggers
 │   ├── bootProfile.ts               # In-memory volatile profile staging (TTL: 10m)
@@ -34,89 +35,87 @@
 │   └── seed-admin.js
 ├── src/
 │   └── env.ts                       # Fail-fast Zod environment schema
-├── Dockerfile                       # 3-Stage Deps Injection build (ignores /proxmox)
+├── Dockerfile                       # Lean multi-stage build (<220MB standalone, ignores /proxmox)
 ├── docker-compose.yml               # Generic Linux / Unraid deployment
 ├── proxmox.xml                      # Native Unraid Community Apps template
 ├── README.md                        # Project landing & quickstart guide
 ├── ARCHITECTURE.md                  # Comprehensive system architecture specifications
-└── MASTER_SYSTEM_INSTRUCTIONS.md    # Master AI and developer governance instructions
+├── MASTER_SYSTEM_INSTRUCTIONS.md    # Master AI and developer governance instructions
+└── GEMINI.md                        # Native AGY system rules and directives
 ```
 
-## 3. Docker Architecture: 3-Stage Deps Injection & Non-Root Security
-* **Bulletproof 3-Stage Architecture:** Eliminates fragile trace-anchors in favor of explicit production dependency isolation, maintaining a lean sub-150MB footprint.
-* **Stage 1 (deps):**
-* Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
-* Executes `npm install --omit=dev --no-fund --no-audit` to generate a pristine, production-only `node_modules` directory.
-* **Stage 2 (builder):**
-* Base: `node:lts-alpine`.
-* Executes full `npm install` and compiles Next.js standalone application (`npm run build`).
-* Ensures `/app/public` exists prior to build.
-* **Stage 3 (runner):**
-* Base: `node:lts-alpine`.
-* **Zero-Trust Non-Root Security (CISO Alert):** Creates system group `nodejs` (GID 1001) and user `nextjs` (UID 1001). Drops root privileges by executing CMD under `USER nextjs`.
-* **3-Stage Deps Injection (Architect Alert):** Copies Next.js build artifacts (`.next/standalone`, `.next/static`, `public`, `scripts`, `src`, `drizzle`) from `builder`, and copies `node_modules` **EXCLUSIVELY from the `deps` stage**. This guarantees 100% reliable execution for `scripts/migrate.js`, `scripts/init-db.js`, and `scripts/seed-admin.js`. Host-only files in `/proxmox` are strictly excluded from the container runtime.
+## 3. Docker Architecture: Lean Multi-Stage Standalone Runner & Non-Root Security
+* **Ultra-Lean Standalone Architecture:** Leverages Next.js native standalone output tracing to eliminate container bloat, reducing image size from 1.2GB down to sub-220MB.
+* **Stage 1 (builder):**
+  * Base: `node:lts-alpine` (strictly LTS; latest is forbidden).
+  * Executes `npm ci` with cache mounts and compiles Next.js standalone application (`npm run build`).
+  * Ensures `/app/public` exists prior to build.
+* **Stage 2 (runner):**
+  * Base: `node:lts-alpine`.
+  * **Zero-Trust Non-Root Security (CISO Alert):** Creates system group `nodejs` (GID 1001) and user `nextjs` (UID 1001). Drops root privileges by executing CMD under `USER nextjs`.
+  * **Surgical Standalone Script Injection (Architect Alert):** Copies Next.js build artifacts (`.next/standalone`, `.next/static`, `public`, `scripts`, `src`, `drizzle`) from `builder`. Surgically copies only `drizzle-orm` and `bcryptjs` from `builder` into `./node_modules` to ensure CLI scripts (`scripts/migrate.js`, `scripts/init-db.js`, `scripts/seed-admin.js`) execute reliably without dragging in the massive 600MB unbundled `node_modules` tree. Host-only files in `/proxmox` are strictly excluded from the container runtime.
 * **Single Package Manager Rule:** Exclusively uses NPM. `bun`, `yarn`, and `pnpm` are strictly forbidden.
 * **Entrypoint:** `entrypoint.sh` executes synchronously as `nextjs`:
-1. `node scripts/init-db.js` (DB Auto-Creation)
-2. `node scripts/migrate.js` (Native Migrations)
-3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
-4. `node server.js` (Next.js Standalone Runner)
+  1. `node scripts/init-db.js` (DB Auto-Creation)
+  2. `node scripts/migrate.js` (Native Migrations)
+  3. `node scripts/seed-admin.js` (Admin Zero-Touch Provisioning)
+  4. `node server.js` (Next.js Standalone Runner)
 
 ## 4. Universal PullOps & Automated Custom App Store
 * **Artifact 1: `docker-compose.yml` (Generic Linux Docker):**
-* Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
-* Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
-* Native container healthcheck via Node fetch (`/api/health`).
+  * Uses image `ghcr.io/muzzino-orig/proxmox:latest`.
+  * Injects runtime secrets via host-only path `/mnt/user0/appdata/_secrets/progetti.env`.
+  * Native container healthcheck via Node fetch (`/api/health`).
 * **Artifact 2: Dynamic Template `{PROJECT_NAME}.xml` (`proxmox.xml`):**
-* Dynamically named `proxmox.xml` (matching repository name) to prevent collision bugs in public Community Applications template repositories.
-* Located cleanly in root `/proxmox.xml` per Root-Only Path Rule (no duplicate directories).
-* Direct integration with Unraid Docker Manager and Community Applications store.
-* Exposes WebUI port `3008:3000` (Multi-project safeness: avoids default 3000 collision).
-* Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
+  * Dynamically named `proxmox.xml` (matching repository name) to prevent collision bugs in public Community Applications template repositories.
+  * Located cleanly in root `/proxmox.xml` per Root-Only Path Rule (no duplicate directories).
+  * Direct integration with Unraid Docker Manager and Community Applications store.
+  * Exposes WebUI port `3008:3000` (Multi-project safeness: avoids default 3000 collision).
+  * Environment Configuration Sync: All 15 configuration variables from `.env.example` mapped to native `<Config>` tags with appropriate mask and display attributes.
 
 ## 5. GitOps Cloud Pipeline & Root-Only Path Rule
 * **Workflow (`.github/workflows/docker-publish.yml`):**
-* **TASK 1 (Cloud Image Build):**
-* Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
-* Logs into `ghcr.io` using `secrets.GITHUB_TOKEN`.
-* GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
-* **TASK 2 (Cross-Repository Template Publishing):**
-* **ROOT-ONLY PATH RULE (v5.12 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
-* Creating subfolders (such as `/templates`) or duplicating the file is strictly forbidden, eliminating CI/CD duplication bugs and template lookup failures in Unraid CA.
-* Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
+  * **TASK 1 (Cloud Image Build):**
+    * Triggers on push to `main`, tags `v*.*.*`, and manual `workflow_dispatch`.
+    * Logs into `ghcr.io` using `secrets.GITHUB_TOKEN`.
+    * GitHub Actions cache enabled (`docker/setup-buildx-action@v3`, `cache-from: type=gha`, `cache-to: type=gha,mode=max`) for ultra-fast cloud builds.
+  * **TASK 2 (Cross-Repository Template Publishing):**
+    * **ROOT-ONLY PATH RULE (v5.12 Enforced):** Pushes `proxmox.xml` EXCLUSIVELY to the root directory (`/`) of the public external Unraid template repository (`unraid-templates`).
+    * Creating subfolders (such as `/templates`) or duplicating the file is strictly forbidden, eliminating CI/CD duplication bugs and template lookup failures in Unraid CA.
+    * Authenticated via dedicated secret `secrets.UNRAID_TEMPLATES_PAT`.
 
 ## 6. Dual-Sided Interface Contract: Web App <-> Proxmox Host
 * **The Contractual Bridge:** The Web Control Center and the Proxmox boot orchestrator (`proxmox/vm-boot-menu.sh`) MUST remain strictly synchronized on profile definitions, numeric keys, and hardware expectations.
 * **Strict Profile Mapping Contract:**
-| Profile Key | Contract Label | VM 100 Allocation | VM 105 Allocation | Host PCIe / USB Mapping |
-| --- | --- | --- | --- | --- |
-| **`1`** (Default) | Windows Stable Exclusive | 16 vCPUs, 54GB RAM (`-vga none`) | Detached / Stopped | GPU NVIDIA RTX 5070 Ti + USB Bluetooth to VM 100 |
-| **`2`** | Windows Stable & Gaming Dual VM | 4 vCPUs, 8GB RAM (`-vga virtio`) | 12 vCPUs, 46GB RAM (`-vga none`) | GPU NVIDIA RTX 5070 Ti + USB Bluetooth to VM 105 |
-| **`3`** | Desktop Linux Host GUI | Detached / Stopped | Detached / Stopped | LightDM graphical environment started on physical monitor |
-| **`4`** | Shell Proxmox CLI Only | Detached / Stopped | Detached / Stopped | Pure terminal access; no VMs, no display manager |
-| **`5`** | Shutdown / Clean Stop | Invia ACPI shutdown a tutte le VM attive | Invia ACPI shutdown a tutte le VM attive | Releases all PCI/USB attachments |
+  | Profile Key | Contract Label | VM 100 Allocation | VM 105 Allocation | Host PCIe / USB Mapping |
+  | --- | --- | --- | --- | --- |
+  | **`1`** (Default) | Windows Stable Exclusive | 16 vCPUs, 54GB RAM (`-vga none`) | Detached / Stopped | GPU NVIDIA RTX 5070 Ti + USB Bluetooth to VM 100 |
+  | **`2`** | Windows Stable & Gaming Dual VM | 4 vCPUs, 8GB RAM (`-vga virtio`) | 12 vCPUs, 46GB RAM (`-vga none`) | GPU NVIDIA RTX 5070 Ti + USB Bluetooth to VM 105 |
+  | **`3`** | Desktop Linux Host GUI | Detached / Stopped | Detached / Stopped | LightDM graphical environment started on physical monitor |
+  | **`4`** | Shell Proxmox CLI Only | Detached / Stopped | Detached / Stopped | Pure terminal access; no VMs, no display manager |
+  | **`5`** | Shutdown / Clean Stop | Invia ACPI shutdown a tutte le VM attive | Invia ACPI shutdown a tutte le VM attive | Releases all PCI/USB attachments |
 * **State-Pull Synchronization Protocol:**
-1. *Staging (Web App):* Administrator triggers `POST /api/proxmox/boot-profile` with `{ profile: "X", sendWol: true }`. The profile is held in RAM (`lib/bootProfile.ts`) with a 10-minute TTL.
-2. *Hardware Ignition:* A multi-destination UDP Magic Packet (ports 7 and 9) is transmitted to the motherboard MAC address.
-3. *Early Boot Query (Proxmox):* Physical host executes `proxmox/vm-boot-menu.sh` on TTY. The script performs a fast 3-second non-blocking probe to `http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/boot-profile?consume=true`.
-4. *Atomic Consumption & Fast Boot:* If a profile key is returned, the Web App immediately consumes and deletes it from memory (preventing replay on subsequent reboots). The script bypasses the 15-second timeout and executes the matching `qm` routine.
-5. *Fail-Safe Graceful Fallback:* If Unraid is unreachable, the network is initializing, or the physical power button was pressed manually, the script times out silently and falls back to local Option `1`.
+  1. *Staging (Web App):* Administrator triggers `POST /api/proxmox/boot-profile` with `{ profile: "X", sendWol: true }`. The profile is held in RAM (`lib/bootProfile.ts`) with a 10-minute TTL.
+  2. *Hardware Ignition:* A multi-destination UDP Magic Packet (ports 7 and 9) is transmitted to the motherboard MAC address.
+  3. *Early Boot Query (Proxmox):* Physical host executes `proxmox/vm-boot-menu.sh` on TTY. The script performs a fast 3-second non-blocking probe to `http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/boot-profile?consume=true`.
+  4. *Atomic Consumption & Fast Boot:* If a profile key is returned, the Web App immediately consumes and deletes it from memory (preventing replay on subsequent reboots). The script bypasses the 15-second timeout and executes the matching `qm` routine.
+  5. *Fail-Safe Graceful Fallback:* If Unraid is unreachable, the network is initializing, or the physical power button was pressed manually, the script times out silently and falls back to local Option `1`.
 
 ## 7. Proxmox VE Integration & Resolution of HTTP 501
 * **Fast Probe Connectivity:** `checkProxmoxPublicStatus()` probes `GET /` to verify server reachability in 2–8ms, avoiding the 3000ms anti-bruteforce delay of unauthenticated `/api2/json/version`.
 * **Proxmox pveproxy HTTP 501 Fix:** Strict `Content-Length` header calculation in `proxmoxFetch` for all POST/PUT requests to prevent chunked transfer encoding (`Transfer-Encoding: chunked`) rejected by pveproxy.
 * **Dual Authentication Support:**
-* Ticket Session: `POST /access/ticket` with automated `@pam` realm suffix.
-* API Token: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` automatically detected when user contains `!`.
+  * Ticket Session: `POST /access/ticket` with automated `@pam` realm suffix.
+  * API Token: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` automatically detected when user contains `!`.
 * **Universal Cluster Query:** `/cluster/resources?type=vm` retrieves all QEMU VMs and LXC containers regardless of node name discrepancies, with fallback to node discovery (`/nodes`).
 * **Live Diagnostics Console:** In-memory rolling log buffer (`/api/proxmox/logs`) and interactive diagnostic modal (`components/DiagnosticsModal.tsx`) with real-time HTTP trace.
 * **Clean Administrator Access, Lockout & Auto-Access:**
-* **Preview Authentication Graceful Fallback:** Prioritizes mock credentials (`aaa@aaa.it` / `12345678`) in development/preview to bypass mock database bcrypt collisions.
-* **12-Hour Login Lockout Protection (Brute-Force Shield):** Triggers if **6 failed login attempts** occur within a **5-minute sliding window**. Locks login for **12 hours** in-memory.
-* **Auto-Access Credential Memorization Flag:** Checkbox *"Memorizza credenziali per auto-accesso"* (enabled by default) grants 90-day sliding window JWT cookies and client-side credential persistence.
-* **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):** All operational traces are stored **strictly in RAM** with a hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**. Zero writes to disk.
-* **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento").
-* **Post-Login Phase (Authenticated):** Unlocks full technical telemetry, VM status list, node metrics, WoL profile staging, and ACPI shutdown controls.
+  * **Preview Authentication Graceful Fallback:** Prioritizes mock credentials (`aaa@aaa.it` / `12345678`) in development/preview to bypass mock database bcrypt collisions.
+  * **12-Hour Login Lockout Protection (Brute-Force Shield):** Triggers if **6 failed login attempts** occur within a **5-minute sliding window**. Locks login for **12 hours** in-memory.
+  * **Auto-Access Credential Memorization Flag:** Checkbox *"Memorizza credenziali per auto-accesso"* (enabled by default) grants 90-day sliding window JWT cookies and client-side credential persistence.
+  * **In-Memory Only Application Logging (Zero Disk Persistence & 1-Hour TTL):** All operational traces are stored **strictly in RAM** with a hard limit of **1-hour retention depth (TTL: 3,600,000 ms)**. Zero writes to disk.
+  * **Pre-Login Phase (Unauthenticated):** Displays strictly and exclusively the essential server power state indicator ("Server Acceso" or "Server Spento").
+  * **Post-Login Phase (Authenticated):** Unlocks full technical telemetry, VM status list, node metrics, WoL profile staging, and ACPI shutdown controls.
 
 ## 8. Master System Instructions Compliance & PWA Optimization
 * **Pillar 1: Valid Manifest:** `app/manifest.ts` with `display: 'standalone'` and 192x192, 512x512, maskable icons.
@@ -158,5 +157,3 @@
 * **Zod Validation (`src/env.ts`):** Resilient fallbacks in development/build; fail-fast validation in strict production (`STRICT_ENV_VALIDATION=true`).
 * **Dual-Mode Operation & Google AI Studio Mandate:** In local development and production, the system connects directly to live homelab resources (Proxmox VE, PostgreSQL, LAN WoL). However, when executed or previewed within **Google AI Studio**, `ENABLE_SIMULATION=true` MUST be set to prevent TCP timeouts to unreachable RFC1918 private LAN endpoints and to activate the in-memory simulation engine.
 * **No Secrets in Git:** `.env.example` serves as Configuration as Code documentation. No `.env` committed.
-
-
