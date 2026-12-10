@@ -1,0 +1,213 @@
+{
+  "_guide": {
+    "description": "Configuration file for /usr/local/bin/vm-boot-menu.sh. This '_guide' block is ignored by the script. Copy this file to /usr/local/bin/vm-boot-menu.json and replace every placeholder with your own values. The real file is git-ignored and must never be committed.",
+    "deployment": {
+      "install_script": "install -m 0755 vm-boot-menu.sh /usr/local/bin/vm-boot-menu.sh",
+      "install_config": "install -m 0640 vm-boot-menu.json /usr/local/bin/vm-boot-menu.json",
+      "validate": "/usr/local/bin/vm-boot-menu.sh --test",
+      "simulate_profile": "/usr/local/bin/vm-boot-menu.sh --dry-run 1",
+      "run_profile_directly": "/usr/local/bin/vm-boot-menu.sh --profile 1",
+      "export_snapshot": "/usr/local/bin/vm-boot-menu.sh --list-json",
+      "push_snapshot_to_webapp": "/usr/local/bin/vm-boot-menu.sh --sync"
+    },
+    "validation_override": {
+      "VM_BOOT_ONLINE_CPUS_OVERRIDE": "Optional environment variable. Overrides the online CPU set read from /sys/devices/system/cpu/online so a production-shaped configuration can be validated on any machine (dev box or CI runner). Example: VM_BOOT_ONLINE_CPUS_OVERRIDE=0-15 vm-boot-menu.sh --test"
+    },
+    "allocation_rules": {
+      "ram_pool": "Auto-detected from HugePages_Total in /proc/meminfo (fallback: settings.ram_fallback_gib). Every VM receives an exact multiple of 1 GiB (1024 MiB).",
+      "ram_pct_and_min_gb": "When the ram_pct sum equals 100%, any +-1 GiB rounding is balanced across the pool keeping the primary=true VM favored. When the sum is below 100% (Option A), min_gb draws from the free pool without trimming other VMs; the blocking error [E-RAM-04] is raised only when the effective sum exceeds the HugePages pool.",
+      "cpu_smt": "Entries in settings.smt_pairs are assigned automatically with no overlap. Splitting the same SMT pair across two different VMs raises the blocking error [E-CPU-05].",
+      "bluetooth_guard": "The dongle declared in hardware.bluetooth.usb_id is exclusive. Starting host_gui with bluetooth=true while a running VM owns the dongle raises [E-HW-05]; starting a VM with bluetooth=true while the dongle is active on the host raises [E-HW-06]. An empty usb_id raises [E-HW-08] for any profile that requests bluetooth=true."
+    },
+    "settings_parameters": {
+      "timeout": "(int >= 0) Countdown seconds on the first boot before launching default_profile.",
+      "default_profile": "(string/int) Profile ID launched when the timeout expires.",
+      "webapp_host": "(string, optional) Hostname or IP of the Web App control plane. Leave it empty to disable both the State-Pull probe and the Push-Sync. Never hardcode a private LAN address in the committed example.",
+      "webapp_port": "(int) TCP port the Web App listens on.",
+      "webapp_endpoint": "(string) State-Pull endpoint consumed atomically at boot.",
+      "webapp_sync_endpoint": "(string, optional, default /api/proxmox/boot-profiles/sync) Push-Sync endpoint receiving the resolved snapshot.",
+      "webapp_sync_token": "(string, optional) Bearer token shared with the BOOT_PROFILES_SYNC_TOKEN environment variable of the Web App. Empty disables authentication on both directions.",
+      "hookscript": "(string, optional) QEMU hookscript passed to 'qm set -hookscript'. Empty omits the flag entirely.",
+      "ram_fallback_gib": "(int >= 1) RAM pool in GiB used only when HugePages_Total cannot be detected.",
+      "shutdown_timeout_sec": "(int >= 1) ACPI wait seconds before the forced qm stop.",
+      "vfio_settle_sec": "(int >= 0) Pause after VM shutdown for VFIO/GPU settling.",
+      "multi_vm_delay_sec": "(int >= 0) Pause between two VM starts in multi-VM profiles.",
+      "default_virtual_vga": "(string) Default virtual VGA for VMs without GPU passthrough ('virtio' or 'qxl' for SPICE).",
+      "smt_pairs": "(array of strings) Physical SMT pairs available to the VMs (for example '1,9' ... '7,15', leaving '0,8' to the host)."
+    },
+    "hardware_parameters": {
+      "gpu.default_slot": "(string) PCI slot used when a VM requests gpu=true.",
+      "gpu.config": "(string) Full 'qm set -hostpciN' argument string. Use a placeholder ROM name in the committed example.",
+      "bluetooth.default_slot": "(string) USB slot used when a VM or host_gui requests bluetooth=true.",
+      "bluetooth.config": "(string) Full 'qm set -usbN' argument string.",
+      "bluetooth.usb_id": "(string, optional, hex VID:PID) Dongle identity used by the exclusivity guards."
+    },
+    "vm_catalog_parameters": {
+      "name": "(string, non-empty) Human readable VM name exported into the v2.1 snapshot and rendered by the dashboard.",
+      "gpu_slot": "(string, optional) Per-VM PCI slot override; falls back to hardware.gpu.default_slot.",
+      "bt_slot": "(string, optional) Per-VM USB slot override; falls back to hardware.bluetooth.default_slot."
+    },
+    "profile_parameters": {
+      "id": "(string, non-empty, no whitespace) Unique profile identifier.",
+      "label": "(string) Label rendered in the TTY menu and in the dashboard.",
+      "type": "(string) One of 'vm_profile', 'host_gui', 'host_shell', 'shutdown_all'.",
+      "bluetooth": "(host_gui only, optional bool, default false) When true, verifies no running VM owns the dongle, loads btusb, starts bluetooth.service and then lightdm.",
+      "vms": "(vm_profile only) Array of VM allocations.",
+      "vms[].vmid": "(required int) Numeric Proxmox VM ID.",
+      "vms[].cores": "(required int >= 1) vCPU/thread count (an even number keeps SMT pairs intact).",
+      "vms[].ram_pct": "(required int 1..100) RAM percentage of the detected pool.",
+      "vms[].min_gb": "(optional int >= 1, default 1) Guaranteed minimum in GiB.",
+      "vms[].gpu": "(optional bool, default false) Assigns the GPU and forces -vga none (max 1 VM per profile).",
+      "vms[].bluetooth": "(optional bool, default false) Assigns the Bluetooth dongle (max 1 VM per profile).",
+      "vms[].vga": "(optional string) Virtual VGA used only when gpu=false.",
+      "vms[].primary": "(optional bool, default false) VM favored when balancing rounding leftovers at ram_pct == 100%.",
+      "vms[].affinity": "(optional string) Manual CPU pinning override; must contain exactly 'cores' threads and must not split an SMT pair."
+    }
+  },
+  "schema_version": 1,
+  "settings": {
+    "timeout": 15,
+    "default_profile": "1",
+    "webapp_host": "192.0.2.10",
+    "webapp_port": 3000,
+    "webapp_endpoint": "/api/proxmox/boot-profile?consume=true",
+    "webapp_sync_endpoint": "/api/proxmox/boot-profiles/sync",
+    "webapp_sync_token": "replace-with-a-long-random-secret",
+    "hookscript": "",
+    "ram_fallback_gib": 58,
+    "shutdown_timeout_sec": 60,
+    "vfio_settle_sec": 3,
+    "multi_vm_delay_sec": 4,
+    "default_virtual_vga": "virtio",
+    "smt_pairs": [
+      "1,9",
+      "2,10",
+      "3,11",
+      "4,12",
+      "5,13",
+      "6,14",
+      "7,15"
+    ]
+  },
+  "hardware": {
+    "gpu": {
+      "default_slot": "hostpci0",
+      "config": "mapping=ExampleGPU,pcie=1,x-vga=1,romfile=example-gpu.rom"
+    },
+    "bluetooth": {
+      "default_slot": "usb0",
+      "config": "mapping=Bluetooth",
+      "usb_id": "1234:5678"
+    }
+  },
+  "vms": {
+    "100": {
+      "name": "Workstation A",
+      "gpu_slot": "hostpci0",
+      "bt_slot": "usb0"
+    },
+    "101": {
+      "name": "Workstation B",
+      "gpu_slot": "hostpci0",
+      "bt_slot": "usb0"
+    },
+    "102": {
+      "name": "AI Node",
+      "gpu_slot": "hostpci0",
+      "bt_slot": "usb0"
+    }
+  },
+  "profiles": [
+    {
+      "id": "1",
+      "label": "Workstation A (full power)",
+      "type": "vm_profile",
+      "vms": [
+        {
+          "vmid": 100,
+          "cores": 14,
+          "ram_pct": 100,
+          "gpu": true,
+          "bluetooth": true,
+          "primary": true
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "label": "Workstation B (full power)",
+      "type": "vm_profile",
+      "vms": [
+        {
+          "vmid": 101,
+          "cores": 14,
+          "ram_pct": 100,
+          "gpu": true,
+          "bluetooth": true,
+          "primary": true
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "label": "Workstation B + Workstation A (dual VM)",
+      "type": "vm_profile",
+      "vms": [
+        {
+          "vmid": 100,
+          "cores": 2,
+          "ram_pct": 10,
+          "min_gb": 6,
+          "gpu": false,
+          "bluetooth": false,
+          "vga": "virtio"
+        },
+        {
+          "vmid": 101,
+          "cores": 12,
+          "ram_pct": 90,
+          "gpu": true,
+          "bluetooth": true,
+          "primary": true
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "label": "AI Node (GPU only)",
+      "type": "vm_profile",
+      "vms": [
+        {
+          "vmid": 102,
+          "cores": 14,
+          "ram_pct": 100,
+          "gpu": true,
+          "bluetooth": false,
+          "primary": true
+        }
+      ]
+    },
+    {
+      "id": "5",
+      "label": "Proxmox GUI (with Bluetooth)",
+      "type": "host_gui",
+      "bluetooth": true
+    },
+    {
+      "id": "6",
+      "label": "Proxmox GUI",
+      "type": "host_gui",
+      "bluetooth": false
+    },
+    {
+      "id": "7",
+      "label": "Proxmox Shell",
+      "type": "host_shell"
+    },
+    {
+      "id": "8",
+      "label": "Shut down all VMs",
+      "type": "shutdown_all"
+    }
+  ]
+}

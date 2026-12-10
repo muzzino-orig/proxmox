@@ -17,9 +17,10 @@ export interface SessionPayload {
 }
 
 /**
- * Creates cryptographically signed stateless JWT session (v5.12 Section 7C).
- * Sessions survive container restarts because they are signed with AUTH_SECRET, not stored in RAM.
- * When rememberMe is active (default), cookie lasts for 90 days; otherwise 1 day.
+ * Creates cryptographically signed stateless JWT session.
+ * Sessions survive container restarts because they are signed with AUTH_SECRET,
+ * not stored in RAM. When rememberMe is active (default), the cookie lasts 90
+ * days; otherwise 1 day.
  */
 export async function createSession(
   payload: SessionPayload,
@@ -49,8 +50,8 @@ export async function createSession(
 }
 
 /**
- * Sliding Window Session Refresh (v5.12 Section 7C):
- * Whenever user actively interacts with the server, refreshes cookie expiration.
+ * Sliding Window Session Refresh:
+ * Whenever the user actively interacts with the server, refreshes cookie expiration.
  */
 export async function refreshSession(payload: SessionPayload): Promise<void> {
   try {
@@ -159,13 +160,12 @@ export async function validateCredentials(email: string, password: string): Prom
     };
   }
 
-  // 3. Graceful Sandbox Degradation:
-  // In development/preview when database is not configured or simulation mode is explicitly enabled
+  // 3. Graceful sandbox degradation:
+  // In development/preview when the database is not configured or simulation is enabled
   if (!isDatabaseConfigured || process.env.ENABLE_SIMULATION === 'true') {
     if (
-      normalizedEmail === 'aaa@aaa.it' ||
       normalizedEmail === configuredAdminEmail ||
-      (normalizedEmail.includes('@') && (password === '12345678' || password === env.INIT_ADMIN_PASSWORD))
+      (normalizedEmail.includes('@') && (password === 'change-me-admin' || password === env.INIT_ADMIN_PASSWORD))
     ) {
       return {
         userId: 'preview-admin-user',

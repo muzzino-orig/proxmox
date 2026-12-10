@@ -3,10 +3,11 @@
 import { useEffect } from 'react';
 
 /**
- * Service Worker Registration (Master System Instructions v5.12 Compliance)
- * Pillar 3: Idle SW Registration. Uses requestIdleCallback (with setTimeout fallback)
- * to defer registration until the browser main-thread is completely idle,
- * preventing any blockage or jank during React hydration.
+ * Service Worker registration (Directive 11).
+ *
+ * Registration is deferred through `requestIdleCallback` (with a `setTimeout`
+ * fallback) so the browser main thread stays completely idle during React
+ * hydration and no mobile radio wake-up is triggered unnecessarily.
  */
 export function SWRegister() {
   useEffect(() => {
@@ -17,26 +18,22 @@ export function SWRegister() {
         .register('/sw.js')
         .then((reg) => {
           if (process.env.NODE_ENV !== 'production') {
-            console.log('[PWA v5.12] Service Worker registered with scope (idle deferred):', reg.scope);
+            console.log('Service Worker registered with scope (idle deferred):', reg.scope);
           }
         })
-        .catch((err) => {
-          console.warn('[PWA v5.12] Service Worker registration notice (non-fatal):', err);
+        .catch((err: unknown) => {
+          console.warn('Service Worker registration notice (non-fatal):', err);
         });
     };
 
-    if ('requestIdleCallback' in window) {
-      const idleId = (window as any).requestIdleCallback(registerSW, { timeout: 3500 });
-      return () => {
-        if ('cancelIdleCallback' in window) {
-          (window as any).cancelIdleCallback(idleId);
-        }
-      };
-    } else {
-      // Safari / WebKit fallback
-      const timerId = setTimeout(registerSW, 1500);
-      return () => clearTimeout(timerId);
+    // `requestIdleCallback` is typed by lib.dom; the guard covers Safari / WebKit.
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(registerSW, { timeout: 3500 });
+      return () => window.cancelIdleCallback(idleId);
     }
+
+    const timerId = setTimeout(registerSW, 1500);
+    return () => clearTimeout(timerId);
   }, []);
 
   return null;

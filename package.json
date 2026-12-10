@@ -1,12 +1,11 @@
 {
   "name": "proxmox-manager",
-  "version": "0.1.0",
+  "version": "0.90.1",
   "private": true,
   "allowScripts": {
     "esbuild": true,
     "@tailwindcss/oxide": true,
     "protobufjs": true,
-    "@google/genai": true,
     "bcryptjs": true,
     "unrs-resolver": true
   },
@@ -18,7 +17,6 @@
     "clean": "next clean"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "autoprefixer": "^10.4.21",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",

@@ -1,10 +1,12 @@
 /**
- * In-Memory Application & Diagnostics Logger (v5.6 Enterprise Hardened)
+ * In-Memory Application & Diagnostics Logger.
  *
- * SPECIFICATION COMPLIANCE:
- * 1. Strictly in-memory (RAM only). NO disk writes (no fs operations, no database table writes).
- * 2. Automatic 1-hour retention depth (TTL: 3,600,000 ms). Any log older than 1 hour is automatically purged.
+ * SPECIFICATION COMPLIANCE (Directive 10):
+ * 1. Strictly in-memory (RAM only). NO disk writes (no fs operations, no DB writes).
+ * 2. Automatic 1-hour retention depth (TTL: 3,600,000 ms).
  * 3. Low memory footprint with active pruning on append, query, and periodic timer.
+ * 4. Ring buffer lives on `globalThis` so every Next.js App Router route bundle
+ *    shares the exact same buffer across isolated server chunks.
  */
 
 export interface AppLogEntry {
@@ -22,19 +24,26 @@ export interface AppLogEntry {
   triggeredBy?: string;
 }
 
-// 1 Hour TTL in milliseconds
+// 1 hour TTL in milliseconds
 export const LOG_TTL_MS = 60 * 60 * 1000; // 3,600,000 ms = 1 hour
-export const MAX_RAM_ENTRIES = 500; // Safety cap to avoid runaway allocations within the 1-hour window
+export const MAX_RAM_ENTRIES = 1000; // Safety cap within the 1-hour window
 
-// Memory store (survives requests inside Node.js process, wiped cleanly on container restart)
-const inMemoryLogs: AppLogEntry[] = [];
+interface LoggerGlobal {
+  __proxmoxAppLogs?: AppLogEntry[];
+  __proxmoxLogCleanupTimer?: ReturnType<typeof setInterval>;
+}
+
+const loggerGlobal = globalThis as unknown as LoggerGlobal;
+
+// Shared ring buffer (wiped cleanly on container restart)
+const inMemoryLogs: AppLogEntry[] = (loggerGlobal.__proxmoxAppLogs ??= []);
 
 /**
  * Removes any log entries older than 1 hour.
  */
 export function pruneExpiredLogs(): void {
   const cutoff = Date.now() - LOG_TTL_MS;
-  // Remove expired logs from tail (logs are unshifted, so oldest are at the end)
+  // Logs are unshifted, so the oldest entries sit at the tail.
   while (inMemoryLogs.length > 0 && inMemoryLogs[inMemoryLogs.length - 1].timestampMs < cutoff) {
     inMemoryLogs.pop();
   }
@@ -61,7 +70,7 @@ export function addAppLog(
 
   inMemoryLogs.unshift(entry);
 
-  // Enforce memory safety cap
+  // Enforce the memory safety cap
   if (inMemoryLogs.length > MAX_RAM_ENTRIES) {
     inMemoryLogs.pop();
   }
@@ -98,10 +107,11 @@ export function getLogRetentionMeta() {
   };
 }
 
-// Background cleanup every 60 seconds
-if (typeof setInterval !== 'undefined') {
+// Background cleanup every 60 seconds (guarded so route bundles never double-arm it)
+if (typeof setInterval !== 'undefined' && !loggerGlobal.__proxmoxLogCleanupTimer) {
   const cleanupTimer = setInterval(pruneExpiredLogs, 60 * 1000);
-  if (cleanupTimer.unref) {
+  if (typeof cleanupTimer.unref === 'function') {
     cleanupTimer.unref();
   }
+  loggerGlobal.__proxmoxLogCleanupTimer = cleanupTimer;
 }

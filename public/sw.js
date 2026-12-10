@@ -1,4 +1,4 @@
-// Service Worker for Proxmox Control Center (PWA Strict Compliance v4.7)
+// Service Worker for Proxmox Control Center (PWA offline shell, Directive 11).
 const CACHE_NAME = 'proxmox-pwa-v2';
 
 self.addEventListener('install', () => {

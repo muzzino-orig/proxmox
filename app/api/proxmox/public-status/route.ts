@@ -13,12 +13,12 @@ export async function GET() {
   try {
     const status = await checkProxmoxPublicStatus();
 
-    // If not authenticated, redact sensitive network parameters (MAC, Broadcast) but provide host/port
+    // Unauthenticated callers get liveness only: every network parameter is redacted.
     if (!isAuthenticated) {
       return NextResponse.json({
         online: status.online,
-        host: env.PROXMOX_HOST,
-        port: env.PROXMOX_PORT,
+        host: '',
+        port: 0,
         node: status.node,
         latencyMs: status.latencyMs,
         lastChecked: status.lastChecked,
@@ -28,7 +28,7 @@ export async function GET() {
       });
     }
 
-    // Authenticated response includes full network details
+    // Authenticated callers receive the full network details needed by the dashboard.
     return NextResponse.json({
       ...status,
       host: env.PROXMOX_HOST,

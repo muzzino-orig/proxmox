@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.90.1] - 2026-12-10
+
+### Added
+- **v2.1 dual-plane boot-profile contract**: the Proxmox host is now the single source of truth for boot profiles, guest inventory, SMT pairs and hardware slots. The Web App renders the catalog dynamically instead of a hardcoded `1..5` profile table.
+- **Authenticated Push-Sync endpoint** `POST /api/proxmox/boot-profiles/sync`: the host publishes the snapshot produced by `vm-boot-menu.sh --list-json`, persisted in PostgreSQL through Drizzle so the dashboard stays fully functional while the hypervisor is powered off.
+- **`boot_profile_snapshots` table** with a generated migration, plus `GET /api/proxmox/boot-profiles` returning the persisted catalog together with the volatile staged profile.
+- **Zod v4 contract module** (`lib/bootProfileTypes.ts`) validating the snapshot envelope, the discriminated union of the four profile types, duplicate profile ids and `default_profile` consistency.
+- **`BOOT_PROFILES_SYNC_TOKEN`** environment variable authenticating both directions of the host channel, verified with a constant-time SHA-256 comparison.
+- **`vm-boot-menu.sh --sync`** (strict) plus a non-blocking background best-effort push at first boot, and a `name` field for every guest in the exported snapshot.
+- **Boot-profile cancellation** through `DELETE /api/proxmox/boot-profile`, surfaced as an "Annulla prenotazione" action in the status bar and inside the profile modal.
+- **Cold-start Wake-on-LAN** action that powers the host on without staging a profile, letting the boot script publish the catalog automatically.
+- **Sanitized configuration template** `proxmox/vm-boot-menu.json.example` covering all four profile types, with placeholders only.
+- `VM_BOOT_ONLINE_CPUS_OVERRIDE` environment variable in the boot script so configuration validation can run on development and CI machines with fewer online CPUs than production.
+- `CHANGELOG.md` and the `AGENTS.md` governance document.
+
+### Changed
+- **Live profile switching now uses Stage + Host Reboot**: the Web App stages the selection and triggers a native Proxmox node reboot, letting the boot menu apply it at early boot. The hardcoded guest hardware orchestration (`configureQemuVM`, `applyBootProfileVMs`, `VM_HARDWARE_CONFIG`) was removed from `lib/proxmox.ts` and replaced by `rebootProxmoxNode()`.
+- **`shutdown_all` profiles bypass staging and reboot entirely**, shutting down every guest through the pveproxy REST API.
+- **Boot-profile selection is always available** while the node is online (the previous "all guests stopped" gate was removed), preserving the five-slot cognitive hierarchy of the action bar.
+- **Explicit amber reboot warning** with a required confirmation checkbox whenever guests are currently running.
+- **English-only source standard**: all inline comments, documentation and commit messages are in English; Italian is restricted to browser UI strings and host TTY prompts. Legacy internal version tags were removed from source, Dockerfile, entrypoint, workflows and documentation.
+- **Sanitized defaults everywhere**: environment schema, admin seeding and simulation state use neutral placeholders instead of private LAN addresses, personal credentials or personal host paths.
+- **Documentation rewritten** (`README.md`, `ARCHITECTURE.md`) to be hardware-agnostic and to describe Push-Sync, State-Pull, Stage + WoL, Stage + Host Reboot, `shutdown_all`, cancellation and the `/usr/local/bin/` host setup.
+- **`proxmox.xml`** gained a masked `BOOT_PROFILES_SYNC_TOKEN` configuration entry and stays strictly at the repository root.
+
+### Fixed
+- **Explicit `Content-Length`** is now always sent for `POST`, `PUT` and `DELETE` (including an empty body), preventing `pveproxy` HTTP 501 rejections.
+- **Unauthenticated `public-status` responses** no longer expose the internal host address or API port.
+- **Diagnostics endpoint is now authenticated** and no longer recommends personal host paths.
+- **Boot script `--sync` dispatch** was moved after the sync function definition, fixing a `command not found` failure.
+- **Nested parameter expansion bug** in the guest name map of `--list-json` that broke shell parsing.
+- **Declared SMT threads that are not online** are reported as a warning instead of a blocking error, so validation succeeds on smaller hosts.
+
+### Security
+- **Zero secrets in Git**: private LAN IPs, MAC addresses, GPU ROM filenames, USB ids, personal host paths and preview credentials were removed from tracked files; the real configuration is gitignored and only the sanitized example is committed.
+- **Host channel hardening**: both Push-Sync and State-Pull consume require the shared sync token; missing configuration returns `503` and a wrong token returns `401` with an in-memory audit log entry.
+- **Type-safety pass**: loose `any` usages in the Proxmox client and the diagnostics route were replaced with `unknown` plus explicit narrowing helpers.
+- **No SSH in the container**: power-on orchestration stays WoL-based and live profile switching stays reboot-based, so no SSH client or private key is bundled into the image.

@@ -5,7 +5,7 @@ services:
     ports:
       - "3008:3000"
     env_file:
-      - /mnt/user0/appdata/_secrets/progetti.env
+      - /path/to/your/secrets.env
     environment:
       - PROJECT_DB_NAME=proxmox_manager
     restart: unless-stopped

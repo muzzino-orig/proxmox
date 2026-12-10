@@ -10,7 +10,7 @@ export async function GET() {
     return NextResponse.json({ authenticated: false, user: null }, { status: 401 });
   }
 
-  // Sliding Window Session (v5.12 Section 7C): refresh expiration on active interaction
+  // Sliding window session: refresh the expiration on every active interaction.
   await refreshSession(session);
 
   return NextResponse.json({

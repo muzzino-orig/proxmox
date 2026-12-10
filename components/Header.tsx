@@ -17,6 +17,7 @@ interface HeaderProps {
   isSimulated?: boolean;
   onOpenDiagnostics?: () => void;
   hasError?: boolean;
+  nodeName?: string;
 }
 
 export function Header({
@@ -32,6 +33,7 @@ export function Header({
   isSimulated,
   onOpenDiagnostics,
   hasError,
+  nodeName,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-40 w-full border-b border-slate-800 bg-slate-950/85 backdrop-blur-md">
@@ -65,7 +67,7 @@ export function Header({
               >
                 <span>{hostIp}:8006</span>
                 <span className="text-slate-600">•</span>
-                <span>nodo: proxmox</span>
+                <span>nodo: {nodeName || 'pve'}</span>
               </p>
             )}
           </div>

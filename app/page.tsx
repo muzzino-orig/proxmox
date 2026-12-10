@@ -7,9 +7,10 @@ import { ServerStatusBar } from '@/components/ServerStatusBar';
 import { LoginCard } from '@/components/LoginCard';
 import { VMList } from '@/components/VMList';
 import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
+import type { PendingBootProfileStatus } from '@/lib/bootProfileTypes';
 import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
 
-// Master System Instructions v5.12 Section 8 Pillar 5: Aggressive Lazy Loading for heavy components
+// Lazy loading keeps the initial bundle lean: heavy modals are code-split (Directive 11).
 const ShutdownConfirmationModal = dynamic(
   () => import('@/components/ShutdownConfirmationModal').then((mod) => mod.ShutdownConfirmationModal),
   { ssr: false }
@@ -20,7 +21,7 @@ const ShutdownAllVMsModal = dynamic(
   { ssr: false }
 );
 
-// boot profile
+// Boot profile selection (fully data-driven from the v2.1 catalog snapshot)
 const BootProfileModal = dynamic(
   () => import('@/components/BootProfileModal').then((mod) => mod.BootProfileModal),
   { ssr: false }
@@ -69,9 +70,10 @@ export default function HomePage() {
   const [secondsUntilNextPoll, setSecondsUntilNextPoll] = useState<number>(POLL_INTERVAL_SECONDS);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  // boot profile
+  // Boot profile state
   const [isBootProfileModalOpen, setIsBootProfileModalOpen] = useState<boolean>(false);
-  
+  const [pendingProfile, setPendingProfile] = useState<PendingBootProfileStatus | null>(null);
+
   // Modals & Action progress
   const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
   const [isShutdownAllVmsModalOpen, setIsShutdownAllVmsModalOpen] = useState<boolean>(false);
@@ -173,6 +175,36 @@ export default function HomePage() {
     }
   }, [isAuthenticated, publicStatus.node]);
 
+  // 4. Read the staged boot profile (RAM-only reservation with a 10-minute TTL)
+  const fetchPendingProfile = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const res = await fetch('/api/proxmox/boot-profiles', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data: unknown = await res.json();
+      if (typeof data === 'object' && data !== null) {
+        const pending = (data as { pending?: PendingBootProfileStatus }).pending ?? null;
+        setPendingProfile(pending);
+      }
+    } catch {
+      // Non-fatal: the reservation banner simply stays hidden.
+    }
+  }, [isAuthenticated]);
+
+  // Local 1-second countdown so the TTL badge stays live between polls.
+  useEffect(() => {
+    if (!pendingProfile?.active) return;
+    const tick = setInterval(() => {
+      setPendingProfile((prev) => {
+        if (!prev?.active) return prev;
+        const remaining = prev.remainingSeconds - 1;
+        if (remaining <= 0) return { ...prev, active: false, remainingSeconds: 0 };
+        return { ...prev, remainingSeconds: remaining };
+      });
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [pendingProfile?.active]);
+
   // Master refresh orchestrator
   const performRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -180,9 +212,12 @@ export default function HomePage() {
     if (isOnline && isAuthenticated) {
       await fetchWorkloads();
     }
+    if (isAuthenticated) {
+      await fetchPendingProfile();
+    }
     setIsRefreshing(false);
     setSecondsUntilNextPoll(POLL_INTERVAL_SECONDS);
-  }, [fetchPublicStatus, fetchWorkloads, isAuthenticated]);
+  }, [fetchPublicStatus, fetchWorkloads, fetchPendingProfile, isAuthenticated]);
 
   // Initial load
   useEffect(() => {
@@ -249,7 +284,28 @@ export default function HomePage() {
     performRefresh();
   };
 
-  // Handle Wake-on-LAN dispatch with profile
+  // Cold start: power the node on with a bare Wake-on-LAN packet (no profile staged).
+  // The boot script publishes the catalog and applies any previously staged profile.
+  const handleColdStartWol = async () => {
+    setIsWolInProgress(true);
+    try {
+      const res = await fetch('/api/proxmox/wol', { method: 'POST' });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        showNotification('success', data?.message || 'Magic Packet inviato: il nodo si sta accendendo.');
+      } else {
+        showNotification('error', data?.error || `Errore invio WoL (HTTP ${res.status})`);
+        setIsWolInProgress(false);
+      }
+    } catch (err: unknown) {
+      showNotification('error', `Errore WoL: ${getErrorMessage(err)}`);
+      setIsWolInProgress(false);
+    }
+  };
+
+  // Stage a profile and power the node on through Wake-on-LAN (Stage + WoL).
   const handleSendWoLWithProfile = async (profileId: string) => {
     setIsWolInProgress(true);
     try {
@@ -264,8 +320,9 @@ export default function HomePage() {
       if (res.ok && data?.success !== false) {
         showNotification(
           'success',
-          data?.message || `Magic Packet inviato! Profilo [Opzione ${profileId}] prenotato con successo.`
+          data?.message || `Profilo [${profileId}] prenotato con successo. Magic Packet inviato!`
         );
+        void fetchPendingProfile();
         performRefresh();
       } else {
         const errorMsg = data?.error || `Errore invio WoL (HTTP ${res.status})`;
@@ -278,13 +335,14 @@ export default function HomePage() {
     }
   };
 
-  // Handle direct VM startup with chosen profile when node is already online
-  const handleStartVmsWithProfile = async (profileId: string) => {
+  // Live profile switching on an online node: stage the selection and reboot the host
+  // (Stage + Host Reboot). `shutdown_all` profiles bypass staging entirely.
+  const handleApplyProfileOnline = async (profileId: string, profileType: string) => {
     try {
       const res = await fetch('/api/proxmox/boot-profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile: profileId, sendWol: false, applyNow: true }),
+        body: JSON.stringify({ profile: profileId, applyNow: true }),
       });
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
@@ -292,18 +350,40 @@ export default function HomePage() {
       if (res.ok && data?.success !== false) {
         showNotification(
           'success',
-          data?.message || `Profilo [Opzione ${profileId}] applicato! Avvio VM in corso...`
+          data?.message ||
+            (profileType === 'shutdown_all'
+              ? 'Tutte le VM attive sono state arrestate senza riavviare il nodo.'
+              : `Profilo [${profileId}] prenotato: il nodo verrà riavviato per applicarlo al boot.`)
         );
+        void fetchPendingProfile();
         performRefresh();
       } else {
-        const errorMsg = data?.error || `Errore durante l'avvio delle macchine virtuali (HTTP ${res.status})`;
+        const errorMsg = data?.error || `Errore durante l'applicazione del profilo (HTTP ${res.status})`;
         showNotification('error', errorMsg);
         throw new Error(errorMsg);
       }
     } catch (err: unknown) {
       const errorMsg = getErrorMessage(err);
-      showNotification('error', `Errore avvio VM: ${errorMsg}`);
+      showNotification('error', `Errore applicazione profilo: ${errorMsg}`);
       throw new Error(errorMsg);
+    }
+  };
+
+  // Cancel the staged reservation before the node boots.
+  const handleCancelPendingProfile = async () => {
+    try {
+      const res = await fetch('/api/proxmox/boot-profile', { method: 'DELETE' });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        setPendingProfile(null);
+        showNotification('success', data?.message || 'Profilo prenotato annullato.');
+      } else {
+        showNotification('error', data?.error || `Impossibile annullare la prenotazione (HTTP ${res.status})`);
+      }
+    } catch (err: unknown) {
+      showNotification('error', `Errore annullamento: ${getErrorMessage(err)}`);
     }
   };
 
@@ -423,6 +503,7 @@ export default function HomePage() {
         isSimulated={publicStatus.isSimulated}
         onOpenDiagnostics={isAuthenticated ? () => openDiagnosticsWithTab('logs') : undefined}
         hasError={Boolean(vmError)}
+        nodeName={publicStatus.node}
       />
 
       {/* Action Notification Toast Banner */}
@@ -467,6 +548,8 @@ export default function HomePage() {
           onOpenShutdownModal={() => setIsShutdownModalOpen(true)}
           onOpenNodeDetails={handleOpenNodeDetails}
           onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
+          pendingProfile={pendingProfile}
+          onCancelPendingProfile={handleCancelPendingProfile}
         />
 
         {/* View Switching: Login Screen VS Authenticated Dashboard */}
@@ -556,9 +639,13 @@ export default function HomePage() {
       <BootProfileModal
         isOpen={isBootProfileModalOpen}
         onClose={() => setIsBootProfileModalOpen(false)}
-        onConfirm={publicStatus.online ? handleStartVmsWithProfile : handleSendWoLWithProfile}
+        onConfirm={publicStatus.online ? handleApplyProfileOnline : handleSendWoLWithProfile}
+        onColdStartWol={handleColdStartWol}
+        onCancelPending={handleCancelPendingProfile}
+        pendingProfile={pendingProfile}
         macAddress={macAddress}
         isServerOnline={publicStatus.online}
+        runningVmsCount={runningVmsCount}
         nodeName={publicStatus.node}
       />
 
@@ -566,7 +653,7 @@ export default function HomePage() {
       <footer className="border-t border-slate-900 bg-slate-950 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p>
-            Proxmox Control Center • v5.12
+            Proxmox Control Center • v0.90.1
           </p>
           <p className="font-mono text-[11px] text-slate-600">
             {isAuthenticated && publicStatus.host ? (

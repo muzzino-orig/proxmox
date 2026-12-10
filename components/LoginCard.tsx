@@ -99,7 +99,7 @@ export function LoginCard({ onSuccess }: LoginCardProps) {
           throw new Error(data.error || 'Credenziali non valide');
         }
 
-        // Se il flag è selezionato (default), memorizza le credenziali per l'auto-accesso
+        // When the flag is selected (default), store the credentials for auto-login.
         if (remember) {
           try {
             localStorage.setItem(

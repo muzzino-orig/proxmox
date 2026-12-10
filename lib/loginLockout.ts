@@ -1,5 +1,5 @@
 /**
- * In-Memory Authentication Lockout Security Manager (v5.6 Enterprise Hardened)
+ * In-Memory Authentication Lockout Security Manager.
  *
  * SPECIFICATION RULES:
  * 1. Threshold: 6 failed login attempts within a 5-minute window.

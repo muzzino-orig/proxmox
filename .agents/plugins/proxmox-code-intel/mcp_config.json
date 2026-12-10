@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "trace": {
+      "command": "/home/ubuntu/.trace/bin/trace",
+      "args": [
+        "serve"
+      ],
+      "env": {
+        "TRACE_MCP_REPO_ROOT": "/home/ubuntu/host/agy/proxmox"
+      }
+    },
+    "postgres": {
+      "command": "/home/ubuntu/.local/bin/postgres-mcp-db",
+      "args": [
+        "proxmox_manager"
+      ]
+    }
+  }
+}

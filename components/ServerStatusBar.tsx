@@ -14,6 +14,15 @@ import {
   Square,
 } from 'lucide-react';
 import { formatUptime } from '@/lib/formatters';
+import type { PendingBootProfileStatus } from '@/lib/bootProfileTypes';
+
+/** Renders a TTL in `mm:ss` form for the staged reservation banner. */
+function formatRemaining(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safe / 60);
+  const rest = safe % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
 
 interface ServerStatusBarProps {
   online: boolean;
@@ -37,6 +46,8 @@ interface ServerStatusBarProps {
   onOpenShutdownModal: () => void;
   onOpenNodeDetails?: () => void;
   onOpenDiagnostics?: () => void;
+  pendingProfile?: PendingBootProfileStatus | null;
+  onCancelPendingProfile?: () => Promise<void>;
 }
 
 export function ServerStatusBar({
@@ -61,8 +72,11 @@ export function ServerStatusBar({
   onOpenShutdownModal,
   onOpenNodeDetails,
   onOpenDiagnostics,
+  pendingProfile,
+  onCancelPendingProfile,
 }: ServerStatusBarProps) {
   const allVmsStopped = online && totalVmsCount > 0 && runningVmsCount === 0;
+  const hasPendingProfile = isAuthenticated && Boolean(pendingProfile?.active && pendingProfile.profile);
 
   // Unauthenticated view: minimal presence, strictly displaying only server on/off state
   if (!isAuthenticated) {
@@ -270,15 +284,15 @@ export function ServerStatusBar({
                       </button>
                     )}
 
-                    {/* 2. Direct VM Boot Profile Selection (Visible when node is ON & ALL VMs are OFF) */}
-                    {allVmsStopped && onOpenStartVmsModal && (
+                    {/* 2. Boot profile selection / switching — always available while the node is ON (Directive 14 slot 3) */}
+                    {onOpenStartVmsModal && (
                       <button
                         onClick={onOpenStartVmsModal}
-                        title="Avvia una combinazione di macchine virtuali desiderata scegliendo un profilo di lavoro"
+                        title="Prenota un profilo di avvio: la selezione viene salvata e applicata al boot del nodo (Stage + Riavvio Host)"
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs sm:text-sm shadow-md shadow-emerald-950/30 transition-all hover:scale-[1.02] active:scale-[0.98] animate-in fade-in"
                       >
                         <Zap className="w-4 h-4 text-emerald-200" />
-                        <span>Avvia VM (Scegli Profilo)</span>
+                        <span>{allVmsStopped ? 'Seleziona Profilo' : 'Cambia Profilo'}</span>
                       </button>
                     )}
 
@@ -328,6 +342,30 @@ export function ServerStatusBar({
             )}
           </div>
         </div>
+
+        {/* Staged boot profile reservation banner (RAM-only, 10-minute TTL) */}
+        {hasPendingProfile && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/40 bg-orange-950/30 px-3.5 py-2.5">
+            <div className="flex items-center gap-2 text-xs">
+              <Clock className="w-4 h-4 text-orange-400 shrink-0" />
+              <span className="text-orange-200">
+                Profilo prenotato{' '}
+                <strong>
+                  [{pendingProfile?.profile}] {pendingProfile?.profileName}
+                </strong>{' '}
+— applicato al prossimo boot del nodo, scaduto tra {formatRemaining(pendingProfile?.remainingSeconds ?? 0)}
+              </span>
+            </div>
+            {onCancelPendingProfile && (
+              <button
+                onClick={() => void onCancelPendingProfile()}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition"
+              >
+                Annulla prenotazione
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Technical Network Details Chips (Rendered with fallbacks if empty) */}
         <div className="mt-5 pt-4 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">

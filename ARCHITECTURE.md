@@ -1,8 +1,8 @@
 # System Architecture & Technical Specifications
 
-> **System Blueprint**: Proxmox WoL & VM Orchestrator (`proxmox_manager`)  
-> **Target Environment**: Proxmox VE 8+ (Bare-Metal Hypervisor) & Unraid OS 6.12+ (Docker Host)  
-> **Classification**: Distributed Dual-Plane Hybrid Infrastructure  
+> **System Blueprint**: Proxmox WoL & VM Orchestrator (`proxmox_manager`)
+> **Target Environment**: Proxmox VE 8+ (Bare-Metal Hypervisor) & any Docker-capable always-on host
+> **Classification**: Distributed Dual-Plane Hybrid Infrastructure
 
 ---
 
@@ -11,222 +11,238 @@
 The **Proxmox WoL & VM Orchestrator** is an enterprise-grade, distributed system designed to solve the operational and electrical efficiency challenges of a high-power physical homelab server.
 
 ```text
-                                  THE DISTRIBUTED DUAL-PLANE MODEL
+                              THE DISTRIBUTED DUAL-PLANE MODEL
 ┌──────────────────────────────────────────────────┐      ┌──────────────────────────────────────────────────┐
-│              PLANE A: WEB CONTROL PLANE          │      │          PLANE B: HOST HYPERVISOR PLANE          │
-│          (Containerized Next.js on Unraid)       │      │         (Bare-Metal Shell on Proxmox VE)         │
+│              PLANE A: WEB CONTROL PLANE          │      │         PLANE B: HOST HYPERVISOR PLANE           │
+│         (Containerized Next.js, always-on)       │      │       (Bare-Metal Shell on Proxmox VE)           │
 │                                                  │      │                                                  │
-│  - 24/7 Low-power operation (< 20W TDP)          │      │  - High-performance workstation (> 350W TDP)    │
-│  - Single pane of glass web UI (PWA)             │      │  - AMD Ryzen 9 5900X (12C/24T) + 64GB RAM        │
-│  - Stateless JWT Authentication                  │      │  - NVIDIA GPU + USB Bluetooth in IOMMU           │
-│  - Volatile Boot Profile Staging (10m TTL)       │◄────►│  - Early-boot shell orchestrator (TTY1)          │
-│  - Multi-destination UDP WoL dispatcher          │      │  - Dynamic hardware rebalancing via `qm set`    │
-│  - Zero-disk logging (RAM buffer, 1h TTL)        │      │  - Fast HTTP state-pull probe at boot            │
+│  - 24/7 low-power operation                      │      │  - High-performance workstation, on demand       │
+│  - Single pane of glass web UI (PWA)             │      │  - Hardware-agnostic, JSON-driven configuration  │
+│  - Stateless JWT authentication                  │      │  - PCIe / USB passthrough arbitration           │
+│  - Boot-profile catalog in PostgreSQL            │◄────►│  - Early-boot shell orchestrator (TTY1)          │
+│  - Volatile staged profile (10-minute TTL)       │      │  - Dynamic hardware rebalancing via `qm set`     │
+│  - Multi-destination UDP WoL dispatcher          │      │  - Authenticated Push-Sync + State-Pull          │
+│  - Zero-disk logging (RAM ring buffer, 1h TTL)   │      │  - Blocking validation before any mutation      │
 └──────────────────────────────────────────────────┘      └──────────────────────────────────────────────────┘
 ```
 
 The system operates across two distinct, loosely coupled planes:
 
-1. **Web Control Plane (Always-On)**:
-   A containerized Next.js 15 App Router web application hosted on an always-on, low-power server (Unraid OS). It exposes a responsive Progressive Web Application (PWA), manages user authentication, stores in-memory logs, provides network diagnostic tracing, and stages volatile boot profiles in RAM.
+1. **Web Control Plane (always-on)**:
+   A containerized Next.js 15 App Router application hosted on an always-on, low-power server. It exposes a responsive Progressive Web Application (PWA), manages stateless JWT authentication, persists the boot-profile catalog in PostgreSQL, keeps operational traces in RAM only, provides network diagnostics, and stages volatile boot profiles.
 
-2. **Host Hypervisor Plane (On-Demand)**:
-   A bare-metal Proxmox VE instance running on an AMD Ryzen 9 5900X with 64GB DDR4 and an NVIDIA GeForce RTX GPU. At boot time, a customized shell orchestrator (`proxmox/vm-boot-menu.sh`) intercepts the boot sequence on the physical TTY, polls the Web Control Plane for pending instructions, dynamically rebalances CPU/RAM/PCIe allocations via Proxmox `qm` commands, and starts the appropriate VM environment without requiring manual display attachment or keyboard input.
+2. **Host Hypervisor Plane (on-demand)**:
+   A bare-metal Proxmox VE instance. At boot time the JSON-driven orchestrator `/usr/local/bin/vm-boot-menu.sh` intercepts the boot sequence on the physical TTY, pulls any staged profile, reallocates CPU/RAM/PCIe/USB resources through Proxmox `qm` commands, and starts the selected environment without manual display attachment or keyboard input.
+
+> [!IMPORTANT]
+> **Hardware agnosticism**: no CPU model, thread count, RAM size, guest id or profile table is hardcoded in application code, documentation or rules. The single source of truth is `/usr/local/bin/vm-boot-menu.json` on the host, published to the Web App as a versioned snapshot.
 
 ---
 
-## 2. Physical Hardware Architecture & The IOMMU Passthrough Conflict
+## 2. Hardware Arbitration & The Passthrough Conflict
 
 ### The Conflict
-In modern virtualization, assigning a physical PCIe device (like a high-end NVIDIA GPU or a motherboard USB host controller) to a virtual machine via **VFIO / IOMMU PCIe Passthrough** grants that VM exclusive, bare-metal hardware access.
-- **VM 100 (Windows Stable)**: Configured for productivity, software development, and daily tasks.
-- **VM 105 (Windows Gaming)**: Configured for high-refresh-rate gaming, VR, and GPU-intensive rendering.
+Assigning a physical PCIe device (a discrete GPU, a USB host controller) to a guest through **VFIO / IOMMU passthrough** grants that guest exclusive bare-metal access. Two guests claiming the same device concurrently cause PCIe bus lockups, FLR reset failures or hypervisor kernel panics.
 
-Both virtual machines share the same physical hardware resources:
-- 1x NVIDIA PCIe Graphics Card (`hostpci0`, mapping: `NVIDIA`, ROM: `RTX5070Ti.rom`)
-- 1x USB Bluetooth Host Dongle (`usb0`, mapping: `Bluetooth`)
-- 12 Cores / 24 Threads of AMD Ryzen 9 5900X
-- 64 GB DDR4 Physical RAM
+The same exclusivity applies to:
+- **Physical SMT thread pairs**: splitting one SMT pair across two guests produces asymmetric scheduling and is rejected by the orchestrator.
+- **HugePages-backed RAM**: the pool is finite and derived from the host, so over-allocation must be blocked before any `qm set` runs.
+- **USB dongles**: a Bluetooth (or similar) dongle can be owned either by the host or by exactly one guest.
 
-> [!CRITICAL]
-> **Kernel Panic Hazard**: If both VM 100 and VM 105 attempt to start concurrently with the same physical PCIe hardware assigned, Proxmox VE experiences severe PCIe bus lockups, device reset failures (FLR failure), or complete hypervisor kernel panics.
-
-### The Solution: Dynamic Hardware Arbitration
-The orchestrator implements **Dynamic Hardware Arbitration**. Rather than statically assigning the GPU to one VM, the orchestrator strips and reattaches PCIe and USB slots on the fly before initiating virtual machine boot:
+### The Solution: Configuration-Driven Arbitration
+The orchestrator reads the device inventory from `hardware` and the guest inventory from `vms`, resolves every profile against the live host state, and refuses to start anything when an invariant is violated:
 
 ```mermaid
 flowchart TD
-    Profile["Boot Profile Chosen (1 to 5)"] --> Choice{Profile Type}
-    
-    Choice -->|Option 1: Stable Heavy| P1["1. Detach GPU & USB from VM 105<br/>2. Set VM 100: 16 vCPUs, 54GB RAM, -vga none<br/>3. Attach GPU & USB to VM 100<br/>4. Start VM 100"]
-    Choice -->|Option 2: Dual VM| P2["1. Detach GPU & USB from VM 100<br/>2. Set VM 100: 4 vCPUs, 8GB RAM, -vga virtio<br/>3. Set VM 105: 12 vCPUs, 46GB RAM, -vga none<br/>4. Attach GPU & USB to VM 105<br/>5. Start VM 100 then VM 105"]
-    Choice -->|Option 3: Linux Host GUI| P3["1. Keep VMs stopped<br/>2. Start LightDM on physical host display"]
-    Choice -->|Option 4: CLI Shell Only| P4["1. Keep VMs stopped<br/>2. Release display; grant root console"]
-    Choice -->|Option 5: Shutdown VMs| P5["1. Send ACPI shutdown to all active VMs<br/>2. Release all PCIe & USB attachments"]
+    Load["Read vm-boot-menu.json"] --> Validate["Blocking validation<br/>SMT pairs, RAM pool, device exclusivity"]
+    Validate -->|Invariant violated| Abort["Abort with error code<br/>no mutation applied"]
+    Validate -->|Valid| Pull["State-Pull staged profile"]
+    Pull -->|Profile found| Apply["Apply profile<br/>qm set + qm start"]
+    Pull -->|No profile| Menu["Interactive countdown menu"]
+    Menu -->|Key pressed| Apply
+    Menu -->|Timeout| Default["Apply default_profile"]
+    Apply --> Push["Push-Sync resolved catalog to Web App"]
 ```
 
----
-
-## 3. Boot Profiles Specification & Dynamic Allocation
-
-The following table details the contract between the Web Control Plane (`lib/bootProfile.ts`) and the Hypervisor Plane (`proxmox/vm-boot-menu.sh`):
-
-| Key | Profile Label | VM 100 (Stable) Config | VM 105 (Gaming) Config | PCIe & USB Devices | Host Display |
-| :---: | :--- | :--- | :--- | :--- | :--- |
-| **`1`** | **Windows Stable Exclusive** *(Default)* | Cores: 16<br/>RAM: 55,296 MiB (54 GB)<br/>Display: `-vga none` | **Stopped / Detached** | GPU `hostpci0` -> VM 100<br/>BT `usb0` -> VM 100 | None (GPU passed through) |
-| **`2`** | **Windows Stable & Gaming Dual VM** | Cores: 4<br/>RAM: 8,192 MiB (8 GB)<br/>Display: `-vga virtio` (SPICE/RDP) | Cores: 12<br/>RAM: 47,104 MiB (46 GB)<br/>Display: `-vga none` | GPU `hostpci0` -> VM 105<br/>BT `usb0` -> VM 105 | None (GPU passed through) |
-| **`3`** | **Desktop Linux Host GUI** | **Stopped / Detached** | **Stopped / Detached** | Unassigned to VMs | `systemctl start lightdm` (Monitor 1) |
-| **`4`** | **Proxmox CLI Shell Only** | **Stopped / Detached** | **Stopped / Detached** | Unassigned to VMs | Linux TTY text console |
-| **`5`** | **Clean ACPI VM Shutdown** | ACPI shutdown sent | ACPI shutdown sent | Released | Unchanged |
+Validation is fail-fast and reports stable error codes (for example `E-CFG-*` configuration shape, `E-CPU-*` SMT and thread allocation, `E-RAM-*` pool over-commitment, `E-HW-*` device exclusivity, `E-NET-*` Web App reachability). Non-blocking findings are reported as warnings (`W-CPU-*`, `W-ENV-*`) so a developer machine with fewer online CPUs than production can still run `--test`.
 
 ---
 
-## 4. State-Pull Synchronization Protocol
+## 3. Boot Profile Contract (v2.1)
 
-The interaction between the Web Application and the physical Proxmox host follows an **Atomic State-Pull Protocol** with automatic expiration and graceful fallback:
+The contract between the Web Control Plane (`lib/bootProfileTypes.ts`, `lib/bootProfile.ts`) and the Hypervisor Plane (`/usr/local/bin/vm-boot-menu.sh`) is a single validated snapshot envelope:
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `ram_pool_gib` | int, positive | Resolved pool in GiB |
+| `ram_pool_mib` | int, positive | Same pool in MiB |
+| `ram_pool_source` | string | Origin of the pool value (HugePages or fallback) |
+| `default_profile` | string | Applied when the boot countdown expires |
+| `profiles[]` | array, min 1 | Unique ids, no whitespace |
+
+Profile entries are a discriminated union on `type`:
+
+| Type | Payload | Dashboard badge |
+| :--- | :--- | :--- |
+| `vm_profile` | `vms[]`: `vmid`, `name`, `cores`, `affinity`, `ram_pct`, `ram_gib`, `ram_mib`, `gpu`, `bluetooth`, `vga` | `Profilo VM` |
+| `host_gui` | optional `bluetooth` | `Host GUI` (+ `Bluetooth Host`) |
+| `host_shell` | — | `Host CLI` |
+| `shutdown_all` | — | `Arresto VM` |
+
+The schema is enforced twice: by the shell orchestrator on the host (`--test`) and by Zod v4 in the Web App (`bootProfileSnapshotSchema`), including a `superRefine` that rejects duplicate profile ids and a `default_profile` that does not exist.
+
+The dashboard renders profiles dynamically: it never knows how many profiles exist, which guests they contain, or which hardware they claim.
+
+---
+
+## 4. Dual-Plane Synchronization Protocol
+
+Two authenticated channels connect the planes. Both use the same shared secret (`BOOT_PROFILES_SYNC_TOKEN` on the Web App, `settings.webapp_sync_token` on the host) presented as `Authorization: Bearer <token>`.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Admin as Administrator
-    participant Web as Web App (Unraid / Next.js)
-    participant RAM as In-Memory Staging Cache
+    participant Web as Web App (Next.js BFF)
+    participant DB as PostgreSQL (catalog)
+    participant RAM as Volatile Staging (10m TTL)
     participant Net as Local Subnet (LAN)
     participant Host as Proxmox VE (Physical Host)
     participant Script as vm-boot-menu.sh (Early Boot)
 
-    Admin->>Web: Select Profile & Click "Invia WoL con Profilo"
-    Web->>RAM: Store Pending Profile (Key 1-5, TTL: 10 min)
-    Web->>Net: Broadcast UDP Magic Packet (Ports 9 & 7)
-    Note over Net,Host: Motherboard NIC receives Magic Packet; Host powers on
-    Host->>Script: Execute vm-boot-menu.sh on TTY1
-    Script->>Web: HTTP GET /api/proxmox/boot-profile?consume=true (timeout: 3s)
-    
-    alt Staged Profile Exists & Valid
-        Web->>RAM: Atomic Consume & Delete Profile
-        Web-->>Script: 200 OK {"profile": "2", "profileName": "Dual VM", "active": true}
-        Script->>Script: Bypass 15s Countdown Timer immediately
-        Script->>Host: Execute dynamic qm set & qm start routines
-    else No Profile Staged / Timeout / Network Down
-        Web-->>Script: 200 OK {"profile": null, "active": false} or Connection Timeout
-        Script->>Script: Display interactive 15s countdown menu
-        alt User presses key 1-5
-            Script->>Host: Execute chosen profile
-        else 15s Timer Expires
-            Script->>Host: Fallback to Option 1 (Stable Heavy Default)
-        end
+    Note over Host,Web: Catalog publication (Push-Sync)
+    Host->>Web: POST /api/proxmox/boot-profiles/sync (Bearer token, --list-json payload)
+    Web->>Web: Zod v2.1 validation (400 on mismatch)
+    Web->>DB: Upsert snapshot (single row 'default')
+    Web-->>Host: 200 { profileCount, defaultProfile, ramPoolGib, syncedAt }
+
+    Note over Admin,Host: Profile reservation
+    Admin->>Web: Select profile and confirm
+    alt Host offline
+        Web->>RAM: Stage profile (TTL 10 min)
+        Web->>Net: Broadcast UDP Magic Packet (ports 9 & 7)
+        Note over Net,Host: NIC receives Magic Packet; host powers on
+    else Host online, type shutdown_all
+        Web->>Host: REST ACPI shutdown of every guest (no stage, no reboot)
+    else Host online, other type
+        Web->>RAM: Stage profile
+        Web->>Host: Native node reboot (guests shut down cleanly first)
+    end
+
+    Note over Script,Web: Profile consumption (State-Pull)
+    Host->>Script: Execute on TTY1
+    Script->>Web: GET /api/proxmox/boot-profile?consume=true (Bearer token)
+    alt Staged profile exists and is valid
+        Web->>RAM: Atomic consume and delete
+        Web-->>Script: 200 { profile, profileName, active: true }
+        Script->>Script: Skip the countdown, apply the profile
+    else No staged profile / expired / unreachable
+        Web-->>Script: 200 { profile: null, active: false } or timeout
+        Script->>Script: Interactive countdown, then default_profile
     end
 ```
 
 ### Protocol Resilience Highlights
-1. **Volatile RAM Storage**: Pending profiles are stored exclusively in Node.js memory (`lib/bootProfile.ts`). No disk writes occur.
-2. **10-Minute TTL**: Staged profiles expire automatically after 600,000 ms. If a WoL packet fails or the host is never powered on, stale profiles are never executed on subsequent accidental reboots.
-3. **Atomic Consumption**: Proxmox VE passes `?consume=true`. The web server returns the profile and immediately deletes it from memory. A subsequent reboot of the server will not replay the profile.
-4. **Zero-Block Boot**: The HTTP check in `vm-boot-menu.sh` has a strict `--connect-timeout 2 -m 3` limit. If the Unraid server or web app is offline, Proxmox does not hang; it proceeds to its local interactive menu within 3 seconds.
+1. **Push-Sync keeps the dashboard alive while the host is off**: the catalog lives in PostgreSQL, so profile selection works even when the hypervisor has never been booted since the last container restart.
+2. **Best-effort boot push**: at first boot the script pushes the catalog in the background; a slow or unavailable Web App never delays the boot sequence.
+3. **Volatile staging**: staged profiles live only in Node.js memory (`lib/bootProfile.ts`, attached to `globalThis` so every route bundle shares the entry). No disk writes.
+4. **10-minute TTL**: after 600,000 ms a staged profile is reported inactive, so an accidental later reboot never replays a stale selection.
+5. **Atomic consumption**: `?consume=true` returns the profile and deletes it in the same call.
+6. **Zero-block boot**: the host HTTP probe is bounded by short connect/read timeouts; if the Web App is offline the menu still appears.
+7. **Cancellation**: `DELETE /api/proxmox/boot-profile` clears the reservation before the host boots.
+8. **No SSH in the container**: the container never bundles an SSH client or private key. Live profile switching is expressed as Stage + Host Reboot, live guest actions as REST calls.
 
 ---
 
 ## 5. Network Architecture & Security Design
 
 ### A. Backend-for-Frontend (BFF) & Private Network Access (PNA)
-Modern browsers (Chromium, Chrome on Android, Safari) strictly enforce **Private Network Access (PNA)** specifications:
-- Public or cross-origin web pages are prohibited from making direct HTTP/WebSocket requests to private RFC1918 LAN addresses (e.g., `192.168.1.xxx`) from client scripts.
-- Directly accessing Proxmox VE (`https://192.168.1.xxx:8006`) from the browser results in immediate CORS / PNA network errors.
+Modern browsers strictly enforce **Private Network Access**:
+- Cross-origin client scripts cannot make direct requests to private RFC1918 LAN addresses.
+- Reaching the Proxmox API directly from the browser results in CORS / PNA errors.
 
 **Implementation**:
-- The browser interface talks exclusively to relative endpoints: `fetch('/api/proxmox/...')`.
-- The Next.js Node.js server acts as an enterprise BFF proxy. It resides inside the local network, reads server-only environment variables (`PROXMOX_HOST`, `PROXMOX_USER`, `PROXMOX_PASSWORD`), performs authenticated backend calls to Proxmox VE, and returns sanitized JSON responses.
-- **Zero Client Leakage**: No internal IPs, Proxmox credentials, or database connection strings are exposed via `NEXT_PUBLIC_` prefixes.
+- The browser only calls relative endpoints: `fetch('/api/proxmox/...')`.
+- The Next.js server acts as a BFF inside the local network, reads server-only environment variables, performs authenticated backend calls and returns sanitized JSON.
+- **Zero client leakage**: no internal IP, MAC address, credential or database string is exposed through a `NEXT_PUBLIC_` prefix. Unauthenticated responses redact `host` and `port` entirely.
 
 ### B. Stateless JWT Authentication & Sliding Window Sessions
-- Authentication is handled using JSON Web Tokens (JWT) signed cryptographically via `jose` using `AUTH_SECRET`.
-- Tokens are stored in secure cookies: `HttpOnly`, `SameSite=Lax`, with configurable `Secure` flag (`COOKIE_SECURE=true` behind HTTPS reverse proxies).
-- **Sliding Window Session**: Active user interactions automatically extend session validity.
-- **Auto-Access / Remember Me**: Users can opt to persist credentials across sessions (90-day sliding window).
+- JWTs signed with `jose` using `AUTH_SECRET`.
+- Cookies: `HttpOnly`, `SameSite=Lax`, configurable `Secure` (`COOKIE_SECURE=true` behind HTTPS reverse proxies).
+- **Sliding window session**: active interactions extend validity.
+- **Remember me**: credentials can persist across sessions (90-day sliding window).
 
-### C. 12-Hour Login Lockout Shield (Brute-Force Protection)
-To defend against unauthorized local network access:
-- Failed login attempts are recorded in an in-memory sliding window cache (`lib/auth.ts`).
-- If **6 failed login attempts** occur within a **5-minute sliding window**, the account is locked for **12 hours (43,200,000 ms)**.
-- Password hashing is enforced using `bcryptjs` with salted rounds.
+### C. 12-Hour Login Lockout Shield
+- Failed attempts are recorded in an in-memory sliding window (`lib/auth.ts`, `lib/loginLockout.ts`).
+- **6 failures within 5 minutes** lock the account for **12 hours (43,200,000 ms)**.
+- Passwords hashed with `bcryptjs`.
 
-### D. Zero-Disk In-Memory Logging Architecture
-To maximize SSD lifespan on homelab storage pools and prevent log bloat:
-- All operational traces (authentication events, WoL transmissions, Proxmox API calls) are stored in an in-memory circular ring buffer (`lib/memoryLogger.ts`).
-- **Retention Limit**: 1 hour (3,600,000 ms TTL).
-- **Capacity**: Maximum 1,000 entries; older entries are pruned automatically.
-- **Zero Disk Writes**: No log files are written to host storage.
+### D. Zero-Disk In-Memory Logging
+- All operational traces (auth, WoL, Proxmox API, boot-profile channel) go to a circular ring buffer (`lib/memoryLogger.ts`) attached to `globalThis`.
+- **Retention**: 1 hour (3,600,000 ms TTL). **Capacity**: 1,000 entries, pruned automatically.
+- **Zero disk writes**, protecting flash/SSD media.
+
+### E. Host Channel Authentication
+`BOOT_PROFILES_SYNC_TOKEN` is verified with a constant-time comparison over fixed-length SHA-256 digests (`verifySyncToken`), so neither token length nor value leaks through timing. Requests without a configured token receive `503`; requests with a wrong token receive `401` and are logged as `BOOT_PROFILES_SYNC_UNAUTHORIZED` / `BOOT_PROFILE_CONSUME_UNAUTHORIZED`.
 
 ---
 
 ## 6. Proxmox VE Integration & Resolution of pveproxy HTTP 501
 
 ### The pveproxy HTTP 501 Bug
-Proxmox VE's built-in web daemon (`pveproxy`) is a lightweight event-driven Perl server. When receiving HTTP POST or PUT requests with `Transfer-Encoding: chunked` (the default behavior of Node.js HTTP clients when payload size is not explicitly pre-computed), `pveproxy` immediately aborts with:
+Proxmox's `pveproxy` Perl daemon rejects `Transfer-Encoding: chunked` with:
 ```text
 HTTP/1.1 501 Not Implemented
 ```
 
 ### The Solution in `lib/proxmox.ts`
-All mutation requests (`POST`, `PUT`, `DELETE`) pass through `proxmoxFetch()`, which strictly pre-calculates the exact `Content-Length` header in bytes:
-
-```typescript
-const payloadString = body ? (typeof body === 'string' ? body : JSON.stringify(body)) : '';
-const headers: Record<string, string> = {
-  'Content-Type': 'application/json',
-  'Content-Length': String(Buffer.byteLength(payloadString, 'utf8')),
-  ...customHeaders,
-};
-```
+Every mutation (`POST`, `PUT`, `DELETE`) pre-computes an explicit `Content-Length` in bytes; requests without a body send `'0'`.
 
 ### Fast Probe Connectivity
-Traditional Proxmox status checks query `/api2/json/version`. However, unauthenticated calls to `/api2/json` trigger Proxmox's internal anti-brute-force throttle, introducing an artificial 3,000 ms delay.
-The orchestrator implements `checkProxmoxPublicStatus()`, which performs a fast HTTP probe to the root path (`GET /`) in **2 to 8 ms** to instantly verify host reachability.
+Unauthenticated `/api2/json` calls trigger Proxmox's anti-brute-force throttle (an artificial ~3 second delay). `checkProxmoxPublicStatus()` probes the root path (`GET /`) instead, answering in single-digit milliseconds.
 
 ### Dual Authentication
-`lib/proxmox.ts` natively supports both Proxmox authentication mechanisms:
-1. **API Token**: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` (auto-detected when username contains `!`).
-2. **Ticket Session**: `POST /access/ticket` with automated `@pam` suffix and CSRF token (`PVEAuthCookie` + `CSRFPreventionToken`).
+1. **API Token**: `Authorization: PVEAPIToken=USER@REALM!TOKENID=SECRET` (auto-detected when the username contains `!`).
+2. **Ticket Session**: `POST /access/ticket` with automated `@pam` suffix, `PVEAuthCookie` and `CSRFPreventionToken`.
+
+### Defensive Parsing
+`proxmoxFetch()` returns `data: unknown`; every consumer narrows through small helpers (`isRecord`, `readString`, `readNumber`, `pveData`, `pveList`). Guest records are normalized by a single mapper, and `loadavg` handles string arrays, scalar strings and numeric arrays.
 
 ---
 
-## 7. Dual-Mode Architecture: Live Homelab Connection vs. Sandbox Simulation
+## 7. Dual-Mode Architecture: Live Homelab vs. Sandbox Simulation
 
-The orchestrator operates in two operational modes:
+### A. Live Mode (default)
+- **Proxmox VE REST API**: health probes, guest status, ACPI shutdowns, node reboot.
+- **Live PostgreSQL**: catalog persistence and authentication.
+- **Wake-on-LAN**: UDP Magic Packets across the subnet broadcast address.
 
-### A. Live Mode (Default for Development & Production)
-When running within the homelab local area network (LAN), the application communicates directly with physical infrastructure:
-- **Proxmox VE REST API**: Probes host health in real-time, queries VM/LXC statuses, executes ACPI guest shutdowns, and dynamically triggers boot profiles.
-- **Live PostgreSQL Database**: Connects to the host PostgreSQL instance via `DATABASE_URL` for real-time user authentication and permission verification.
-- **Wake-on-LAN**: Dispatches physical UDP Magic Packets across subnet broadcast addresses to awaken the host.
-
-### B. Sandbox Simulation Mode (`ENABLE_SIMULATION=true`)
-When running in cloud sandboxes or offline environments:
-- **Mandatory for Google AI Studio**: Inside **Google AI Studio**, setting `ENABLE_SIMULATION=true` is **strictly required**. Because cloud sandbox containers cannot reach private local networks (RFC1918), omitting this flag would cause connections to Proxmox VE and PostgreSQL to hang until socket timeout (ETIMEDOUT / ENETUNREACH).
-- **Activation**: Configured by setting `ENABLE_SIMULATION=true` in `.env.local` or environment variables, or automatically engaged as a graceful fallback when the database is unconfigured.
-- **State Attachment**: The simulated state (`simulatedServerState`, `simulatedVms`) is bound directly to Node.js `globalThis`.
-- **Dynamic Mutation**: Actions performed in the UI (WoL, VM Start, VM Stop, Shutdown All) dynamically mutate the global in-memory state, allowing complete end-to-end testing of UI state machines, animations, and modals without throwing network exceptions or 502 Bad Gateway errors.
+### B. Sandbox Simulation (`ENABLE_SIMULATION=true`)
+- **Required in isolated environments** (cloud sandboxes, CI): RFC1918 addresses and host databases are unroutable, so without the flag every call would hang until socket timeout.
+- **State attachment**: `simulatedServerState`, `simulatedVms`, the simulated boot-profile catalog and the logger ring buffer are bound to `globalThis`, so they persist across isolated App Router route bundles.
+- **Parity requirement**: every endpoint and mutating action implements both live execution and graceful simulation. The simulated catalog strictly adheres to the v2.1 schema, so the dashboard renders identically in both modes.
+- **Dynamic mutation**: WoL, guest shutdown, profile staging and node reboot mutate the in-memory state, enabling full end-to-end UI testing without network exceptions.
 
 ---
 
-## 8. Docker Architecture: Lean Multi-Stage Standalone Runner
+## 8. Docker Architecture: 2-Stage Standalone Runner
 
-The application uses an enterprise-hardened, non-root multi-stage Docker build optimized for low storage footprint (< 220 MB):
+The image is an enterprise-hardened, non-root 2-stage build optimized for a footprint below 220 MB:
 
 ```mermaid
 flowchart TD
     subgraph Stage1["Stage 1: builder (node:lts-alpine)"]
         B1["package.json + lock"] --> B2["npm ci (cached)"]
-        B2 --> B3["Full Source Code"]
+        B2 --> B3["Full source code"]
         B3 --> B4["npm run build (output: 'standalone')"]
         B4 --> B5[".next/standalone & .next/static"]
     end
 
     subgraph Stage2["Stage 2: runner (node:lts-alpine)"]
-        R1["Create user nextjs:nodejs (UID 1001)"]
-        R2["Copy .next/standalone & static from builder"]
+        R1["Create nextjs:nodejs (UID/GID 1001)"]
+        R2["Copy .next/standalone, static, public"]
         R3["Surgically copy drizzle-orm & bcryptjs"]
-        R4["Copy scripts & entrypoint.sh"]
+        R4["Copy scripts, drizzle, src, entrypoint.sh"]
         R5["Switch to USER nextjs"]
         R6["Execute entrypoint.sh"]
     end
@@ -235,32 +251,25 @@ flowchart TD
     Stage1 -.->|CLI script dependencies| Stage2
 ```
 
-### Why Lean Multi-Stage Standalone Architecture?
-Next.js's standalone build (`output: 'standalone'`) utilizes Node File Tracing (NFT) to only package files imported by server routes and pages, including their traced `node_modules`.
-
-However, operational CLI scripts like `scripts/init-db.js`, `scripts/migrate.js`, and `scripts/seed-admin.js` execute outside the Next.js HTTP server bundle at container startup (`entrypoint.sh`). Previously, an entire unbundled `deps` stage was copied into the runner, ballooning the production Docker image to ~1.2GB.
-
-By switching to native Next.js standalone tracing and **surgically copying only `drizzle-orm` and `bcryptjs`** from the `builder` stage, the container guarantees 100% execution reliability for startup scripts while keeping the production image ultra-lean at **sub-220MB**.
+### Why 2-Stage Standalone?
+Next.js standalone tracing (`output: 'standalone'`) packages only files imported by server routes and pages, including their traced `node_modules`. Operational CLI scripts (`init-db`, `migrate`, `seed-admin`) run outside the HTTP bundle at container startup, so only the packages they require (`drizzle-orm`, `bcryptjs`) are copied surgically from the builder stage. The image never collapses into a single stage, never copies an unbundled `node_modules` tree, and never runs as `root`.
 
 ### Synchronous Container Startup (`entrypoint.sh`)
-When the container boots, `entrypoint.sh` runs four sequential steps as `nextjs`:
-1. `node scripts/init-db.js`: Connects to PostgreSQL server and creates `PROJECT_DB_NAME` if missing.
-2. `node scripts/migrate.js`: Executes native Drizzle ORM migrations.
-3. `node scripts/seed-admin.js`: Idempotently creates the initial administrator user if absent.
-4. `exec node server.js`: Launches the Next.js standalone web server on port 3000.
+1. `node scripts/init-db.js` — create `PROJECT_DB_NAME` if missing.
+2. `node scripts/migrate.js` — apply native Drizzle migrations.
+3. `node scripts/seed-admin.js` — idempotently create the initial administrator.
+4. `exec node server.js` — launch the standalone server on port 3000.
 
 ---
 
 ## 9. GitOps CI/CD & Automated Store Publishing
 
-The GitHub Actions workflow (`.github/workflows/docker-publish.yml`) automates build and distribution on every push to `main`:
+The GitHub Actions workflow (`.github/workflows/docker-publish.yml`) runs on every push to `main`:
 
-1. **Cloud Image Build (GHCR)**:
-   - Configures Docker Buildx and logs into GitHub Container Registry.
-   - Utilizes GitHub Actions cache (`cache-from: type=gha`, `cache-to: type=gha,mode=max`) for accelerated builds.
-   - Pushes secretless production images to `ghcr.io/muzzino-orig/proxmox:latest`.
+1. **Image build (GHCR)**: Buildx with GitHub Actions layer caching; publishes a secretless production image to `ghcr.io/<your-org>/proxmox:latest`.
+2. **Cross-repository Unraid template publishing**:
+   - **Root-Only Path Rule**: `proxmox.xml` is copied strictly to the root (`/`) of the target templates repository, never into a `templates/` subfolder.
+   - Commits and pushes automatically using `UNRAID_TEMPLATES_PAT`.
 
-2. **Cross-Repository Unraid Template Publishing**:
-   - **Root-Only Path Rule**: Copies `proxmox.xml` strictly to the root directory (`/`) of the target Unraid template repository (`unraid-templates`).
-   - Prevents template subfolder duplication bugs in Unraid Community Applications store.
-   - Commits and pushes changes automatically using `UNRAID_TEMPLATES_PAT`.
+> [!WARNING]
+> Every push to `main` publishes the `:latest` image and the Unraid template. All work happens on short-lived branches (`feat/`, `fix/`, `refactor/`) merged through pull requests, as defined in [`AGENTS.md`](AGENTS.md).

@@ -4,8 +4,8 @@ const bcrypt = require('bcryptjs');
 async function seedAdmin() {
   const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/';
   const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_manager';
-  const email = process.env.INIT_ADMIN_EMAIL || 'aaa@aaa.it';
-  const password = process.env.INIT_ADMIN_PASSWORD || '12345678';
+  const email = process.env.INIT_ADMIN_EMAIL || 'admin@example.local';
+  const password = process.env.INIT_ADMIN_PASSWORD || 'change-me-admin';
 
   console.log(`[SEED-ADMIN] Starting Zero-Touch Provisioning for admin: "${email}"`);
 
@@ -36,6 +36,17 @@ async function seedAdmin() {
         details TEXT NOT NULL,
         triggered_by TEXT NOT NULL DEFAULT 'system',
         created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS boot_profile_snapshots (
+        id TEXT PRIMARY KEY DEFAULT 'default' NOT NULL,
+        source_node TEXT NOT NULL DEFAULT 'pve',
+        ram_pool_gib INTEGER NOT NULL,
+        ram_pool_mib INTEGER NOT NULL,
+        ram_pool_source TEXT NOT NULL,
+        default_profile TEXT NOT NULL,
+        profiles JSONB NOT NULL,
+        synced_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
     `);
 

@@ -1,26 +1,75 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuthSession } from '@/lib/auth';
+import { requireAuthSession, getSession } from '@/lib/auth';
+import { profileIdSchema } from '@/lib/bootProfileTypes';
 import {
   setPendingBootProfile,
   getPendingBootProfile,
   clearPendingBootProfile,
-  VALID_BOOT_PROFILE_IDS,
+  extractSyncToken,
+  verifySyncToken,
+  findProfileInCatalog,
 } from '@/lib/bootProfile';
 import { sendWakeOnLan } from '@/lib/wol';
 import { env } from '@/src/env';
 import { getErrorMessage } from '@/lib/utils';
-import { applyBootProfileVMs } from '@/lib/proxmox';
+import {
+  rebootProxmoxNode,
+  shutdownAllProxmoxVMs,
+  simulateServerPowerOn,
+  addProxmoxLog,
+} from '@/lib/proxmox';
 
 export const dynamic = 'force-dynamic';
 
+/** MAC addresses that never identify a real NIC (sanitized defaults or placeholders). */
+function isUsableMacAddress(mac: string): boolean {
+  const trimmed = mac.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase() === '00:00:00:00:00:00') return false;
+  if (/x{2}/i.test(trimmed)) return false;
+  return /^[0-9a-f]{2}([:-]?[0-9a-f]{2}){5}$/i.test(trimmed);
+}
+
 /**
  * GET /api/proxmox/boot-profile
- * Interrogato dallo script bash di Proxmox (vm-boot-menu.sh) al boot.
- * Parametro ?consume=true per rimuovere il profilo dopo la lettura.
+ *
+ * State-Pull consumed by `vm-boot-menu.sh` at early boot (Directive 9).
+ *
+ * - `?consume=true` atomically removes the staged entry and is restricted to
+ *   the authenticated host channel (`BOOT_PROFILES_SYNC_TOKEN`).
+ * - `?consume=false` is a read-only peek accepted from the host channel or from
+ *   an authenticated browser session.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const shouldConsume = searchParams.get('consume') === 'true';
+
+  if (shouldConsume && !env.BOOT_PROFILES_SYNC_TOKEN) {
+    return NextResponse.json(
+      { error: 'Canale di consumo profili non configurato.' },
+      { status: 503 }
+    );
+  }
+
+  if (shouldConsume) {
+    if (!verifySyncToken(extractSyncToken(req))) {
+      addProxmoxLog({
+        category: 'SYSTEM',
+        level: 'error',
+        action: 'BOOT_PROFILE_CONSUME_UNAUTHORIZED',
+        details: 'Boot profile consume rejected: invalid or missing sync token.',
+        httpStatus: 401,
+        triggeredBy: 'proxmox-boot-script',
+      });
+      return NextResponse.json({ error: 'Non autorizzato.' }, { status: 401 });
+    }
+  } else {
+    const syncTokenValid = verifySyncToken(extractSyncToken(req));
+    const session = syncTokenValid ? null : await getSession();
+    if (!syncTokenValid && !session) {
+      return NextResponse.json({ error: 'Non autorizzato.' }, { status: 401 });
+    }
+  }
 
   const status = getPendingBootProfile(shouldConsume);
 
@@ -29,15 +78,25 @@ export async function GET(req: NextRequest) {
     profileName: status.profileName,
     active: status.active,
     ageSeconds: status.ageSeconds,
+    remainingSeconds: status.remainingSeconds,
+    ttlSeconds: status.ttlSeconds,
+    consumed: shouldConsume,
     timestamp: new Date().toISOString(),
   });
 }
 
 /**
  * POST /api/proxmox/boot-profile
- * Chiamato dal frontend autenticato per:
- * 1. Prenotare la combinazione e inviare WoL (quando il server è spento).
- * 2. Applicare direttamente la combinazione avviando le VM (quando il server è già online).
+ *
+ * Authenticated dashboard action. Two mutually exclusive branches:
+ *
+ * 1. `applyNow: true` — the node is already powered on (live switching).
+ *    - `shutdown_all` profiles bypass staging entirely and stop every guest
+ *      through the pveproxy REST API (no reboot).
+ *    - Every other profile stages the selection and delegates the switch to a
+ *      native node reboot, letting the boot menu consume it at early boot.
+ * 2. Cold start — the node is powered off, so the profile is staged and a
+ *    Wake-on-LAN magic packet powers the hypervisor on (Stage + WoL).
  */
 export async function POST(req: NextRequest) {
   const auth = await requireAuthSession();
@@ -45,42 +104,93 @@ export async function POST(req: NextRequest) {
   const session = auth.session;
 
   try {
-    const body = await req.json();
-    const { profile, sendWol = true, applyNow = false } = body;
+    const body: unknown = await req.json();
+    if (typeof body !== 'object' || body === null) {
+      return NextResponse.json({ error: 'Corpo della richiesta non valido.' }, { status: 400 });
+    }
 
-    const profileStr = String(profile);
-    if (!profile || !VALID_BOOT_PROFILE_IDS.includes(profileStr as any)) {
+    const { profile, applyNow = false } = body as { profile?: unknown; applyNow?: boolean };
+
+    const parsedId = profileIdSchema.safeParse(profile);
+    if (!parsedId.success) {
       return NextResponse.json(
-        { error: 'Profilo non valido. Valori ammessi: 1, 2, 3, 4, 5.' },
+        { error: 'Identificativo del profilo non valido.' },
         { status: 400 }
       );
     }
+    const profileId = parsedId.data;
 
-    // 1. Memorizza il profilo di avvio prenotato
-    const staged = setPendingBootProfile(profileStr, session.email);
+    const { entry, catalog } = await findProfileInCatalog(profileId);
+    if (!entry) {
+      return NextResponse.json(
+        {
+          error:
+            'Profilo non disponibile nel catalogo corrente. Esegui la sincronizzazione dal nodo Proxmox.',
+        },
+        { status: 404 }
+      );
+    }
+    const profileLabel = entry.label;
 
-    // 2. Se il nodo è già online (sendWol: false o applyNow: true), avvia direttamente le VM via API
-    if (!sendWol || applyNow) {
-      const applyResult = await applyBootProfileVMs(profileStr);
-      return NextResponse.json({
-        success: true,
-        profile: staged.profile,
-        profileName: staged.profileName,
-        wolSent: false,
-        directExecution: true,
-        message: applyResult.message,
-        startedVmids: applyResult.startedVmids,
-      });
+    // ---------------------------------------------------------------- Branch 1
+    if (applyNow) {
+      if (entry.type === 'shutdown_all') {
+        const result = await shutdownAllProxmoxVMs();
+        addProxmoxLog({
+          category: 'SHUTDOWN',
+          level: 'success',
+          action: 'BOOT_PROFILE_SHUTDOWN_ALL',
+          details: `Shutdown-all profile [${profileId}] applied without staging or reboot.`,
+          triggeredBy: session.email,
+        });
+        return NextResponse.json({
+          success: true,
+          profile: profileId,
+          profileName: profileLabel,
+          staged: false,
+          rebootRequested: false,
+          wolSent: false,
+          stoppedVmids: result.stoppedVmids,
+          message: result.message,
+        });
+      }
+
+      const staged = setPendingBootProfile(profileId, session.email, profileLabel);
+
+      try {
+        const reboot = await rebootProxmoxNode();
+        return NextResponse.json({
+          success: true,
+          profile: staged.profile,
+          profileName: staged.profileName,
+          staged: true,
+          rebootRequested: true,
+          wolSent: false,
+          catalogSource: catalog.isSimulated ? 'simulated' : 'database',
+          message: reboot.message,
+        });
+      } catch (err: unknown) {
+        // Never leave a stale reservation behind when the reboot could not be sent.
+        clearPendingBootProfile(session.email);
+        return NextResponse.json(
+          {
+            error: getErrorMessage(err, 'Riavvio del nodo non riuscito. Prenotazione annullata.'),
+          },
+          { status: 502 }
+        );
+      }
     }
 
-    // 3. Altrimenti invia il pacchetto Wake-on-LAN per accendere il server fisico
+    // ---------------------------------------------------------------- Branch 2
     const macAddress = env.PROXMOX_MAC_ADDRESS;
-    if (!macAddress || macAddress.includes('xx')) {
+    if (!isUsableMacAddress(macAddress)) {
       return NextResponse.json(
-        { error: 'PROXMOX_MAC_ADDRESS non configurato o non valido in progetti.env' },
+        { error: 'Indirizzo MAC del nodo non configurato in modo valido.' },
         { status: 400 }
       );
     }
+
+    const staged = setPendingBootProfile(profileId, session.email, profileLabel);
 
     const wolResult = await sendWakeOnLan({
       macAddress,
@@ -89,13 +199,20 @@ export async function POST(req: NextRequest) {
       ports: [9, 7],
     });
 
+    // Simulation parity (Directive 6): mark the node as powered on immediately.
+    if (process.env.ENABLE_SIMULATION === 'true') {
+      simulateServerPowerOn();
+    }
+
     return NextResponse.json({
       success: true,
       profile: staged.profile,
       profileName: staged.profileName,
-      wolSent: Boolean(wolResult?.success),
-      directExecution: false,
-      message: `Profilo "${staged.profileName}" prenotato con successo. Magic Packet inviato!`,
+      staged: true,
+      rebootRequested: false,
+      wolSent: Boolean(wolResult.success),
+      catalogSource: catalog.isSimulated ? 'simulated' : 'database',
+      message: `Profilo "${profileLabel}" prenotato. Pacchetto Magic Packet inviato.`,
     });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -107,12 +224,16 @@ export async function POST(req: NextRequest) {
 
 /**
  * DELETE /api/proxmox/boot-profile
- * Consente di annullare una prenotazione prima che il server si avvii.
+ * Cancels a staged reservation before the hypervisor boots.
  */
 export async function DELETE() {
   const auth = await requireAuthSession();
   if (!auth.success) return auth.response;
 
-  clearPendingBootProfile();
-  return NextResponse.json({ success: true, message: 'Profilo prenotato rimosso' });
+  const cleared = clearPendingBootProfile(auth.session.email);
+  return NextResponse.json({
+    success: true,
+    cleared,
+    message: cleared ? 'Profilo prenotato annullato' : 'Nessun profilo prenotato da annullare',
+  });
 }

@@ -1,7 +1,7 @@
 # ==============================================================================
-# MASTER SYSTEM INSTRUCTIONS v5.12 (UNRAID ENTERPRISE HARDENED)
-# NON-ROOT ZERO-TRUST DOCKERFILE (ULTRA-LEAN STANDALONE RUNNER)
-# Guarantees lean sub-220MB production footprint and high performance
+# PROXMOX CONTROL CENTER — LEAN 2-STAGE STANDALONE RUNNER
+# Non-root, zero-trust production image (Directive 5)
+# Guarantees a lean sub-220MB production footprint and high performance
 # ==============================================================================
 
 # ==============================================================================
@@ -39,7 +39,7 @@ ENV HOSTNAME="0.0.0.0"
 # Install bash for entrypoint execution (Healthcheck is handled via native Node fetch)
 RUN apk add --no-cache bash
 
-# NON-ROOT SECURITY (CISO ALERT - v5.6): System group and user creation
+# NON-ROOT SECURITY: dedicated system group and user (UID/GID 1001)
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
 # Ensure public folder exists

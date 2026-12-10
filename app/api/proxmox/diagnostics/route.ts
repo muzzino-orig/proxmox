@@ -2,9 +2,36 @@ import { NextRequest, NextResponse } from 'next/server';
 import https from 'https';
 import dns from 'dns/promises';
 import { env } from '@/src/env';
+import { requireAuthSession } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/utils';
+import type { IncomingHttpHeaders } from 'node:http';
 
 export const dynamic = 'force-dynamic';
+
+/** Narrowing helper for arbitrary JSON payloads. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Reads the `data` array of a pveproxy envelope, or null when it is absent. */
+function pveList(payload: unknown): Record<string, unknown>[] | null {
+  if (!isRecord(payload)) {
+    return null;
+  }
+  const data = payload.data;
+  return Array.isArray(data) ? data.filter(isRecord) : null;
+}
+
+/** Extracts a human readable error description from a pveproxy payload. */
+function pveErrorMessage(payload: unknown, fallback: string): string {
+  if (isRecord(payload)) {
+    const message = payload.message ?? payload.errors;
+    if (typeof message === 'string' && message.length > 0) {
+      return message;
+    }
+  }
+  return fallback;
+}
 
 interface DiagnosticStep {
   name: string;
@@ -15,22 +42,36 @@ interface DiagnosticStep {
 }
 
 export async function POST(req: NextRequest) {
-  let body: any = {};
+  // Diagnostics expose LAN topology and Proxmox credentials, so it is auth-gated.
+  const auth = await requireAuthSession();
+  if (!auth.success) return auth.response;
+
+  let body: Record<string, unknown> = {};
   try {
-    body = await req.json();
+    const parsed: unknown = await req.json();
+    if (isRecord(parsed)) {
+      body = parsed;
+    }
   } catch {
-    // ignore
+    // A missing or malformed body simply falls back to the configured environment.
   }
 
-  const targetHost = body.host?.trim() || env.PROXMOX_HOST;
+  const readField = (key: string): string | undefined => {
+    const value = body[key];
+    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+  };
+
+  const targetHost = readField('host') || env.PROXMOX_HOST;
   const targetPort = Number(body.port) || env.PROXMOX_PORT;
-  const targetNode = body.node?.trim() || env.PROXMOX_NODE;
-  let targetUser = body.user?.trim() || env.PROXMOX_USER || 'root@pam';
+  const targetNode = readField('node') || env.PROXMOX_NODE;
+  let targetUser = readField('user') || env.PROXMOX_USER || 'root@pam';
   if (!targetUser.includes('@') && !targetUser.includes('!')) {
     targetUser = `${targetUser}@pam`;
   }
-  const targetPassword = body.password !== undefined ? body.password : env.PROXMOX_PASSWORD;
-  const sslInsecure = body.sslInsecure !== undefined ? Boolean(body.sslInsecure) : env.PROXMOX_SSL_INSECURE;
+  const targetPassword =
+    body.password !== undefined ? String(body.password) : env.PROXMOX_PASSWORD;
+  const sslInsecure =
+    body.sslInsecure !== undefined ? Boolean(body.sslInsecure) : env.PROXMOX_SSL_INSECURE;
   const isApiToken = targetUser.includes('!');
 
   const steps: DiagnosticStep[] = [];
@@ -78,7 +119,8 @@ export async function POST(req: NextRequest) {
       timeout: 5000,
     });
 
-    const probeRes = await new Promise<{ status: number; durationMs: number; headers: any }>((resolve, reject) => {
+    const probeRes = await new Promise<{ status: number; durationMs: number; headers: IncomingHttpHeaders }>(
+      (resolve, reject) => {
       const start = Date.now();
       const request = https.request(
         {
@@ -160,7 +202,7 @@ export async function POST(req: NextRequest) {
       };
       try {
         const agent = new https.Agent({ rejectUnauthorized: !sslInsecure });
-        const tokenRes = await new Promise<{ status: number; data: any }>((resolve, reject) => {
+        const tokenRes = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
           const request = https.request(
             {
               hostname: targetHost,
@@ -202,7 +244,10 @@ export async function POST(req: NextRequest) {
           steps.push({
             name: 'Autenticazione Proxmox (API Token)',
             status: 'error',
-            message: `API Token rifiutato (HTTP ${tokenRes.status}): ${tokenRes.data?.message || 'Token ID o Secret errati'}`,
+            message: `API Token rifiutato (HTTP ${tokenRes.status}): ${pveErrorMessage(
+              tokenRes.data,
+              'Token ID o Secret errati'
+            )}`,
             details: tokenRes.data,
             durationMs: Date.now() - step3Start,
           });
@@ -224,7 +269,7 @@ export async function POST(req: NextRequest) {
         }).toString();
 
         const agent = new https.Agent({ rejectUnauthorized: !sslInsecure });
-        const ticketRes = await new Promise<{ status: number; data: any }>((resolve, reject) => {
+        const ticketRes = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
           const request = https.request(
             {
               hostname: targetHost,
@@ -258,8 +303,14 @@ export async function POST(req: NextRequest) {
           request.end();
         });
 
-        if (ticketRes.status === 200 && ticketRes.data?.data?.ticket) {
-          pveTicket = ticketRes.data.data.ticket;
+        const ticketEnvelope = isRecord(ticketRes.data) ? ticketRes.data.data : null;
+        const ticket =
+          isRecord(ticketEnvelope) && typeof ticketEnvelope.ticket === 'string'
+            ? ticketEnvelope.ticket
+            : null;
+
+        if (ticketRes.status === 200 && ticket) {
+          pveTicket = ticket;
           authHeader = { Cookie: `PVEAuthCookie=${pveTicket}` };
           steps.push({
             name: 'Autenticazione Proxmox (Ticket)',
@@ -271,7 +322,10 @@ export async function POST(req: NextRequest) {
           steps.push({
             name: 'Autenticazione Proxmox (Ticket)',
             status: 'error',
-            message: `Autenticazione fallita (HTTP ${ticketRes.status}): ${ticketRes.data?.message || 'Credenziali o realm errati'}`,
+            message: `Autenticazione fallita (HTTP ${ticketRes.status}): ${pveErrorMessage(
+              ticketRes.data,
+              'Credenziali o realm errati'
+            )}`,
             details: `Assicurati che PROXMOX_USER contenga il realm (es. "root@pam"). Se usi un API Token, usa la sintassi "user@realm!tokenid".`,
             durationMs: Date.now() - step3Start,
           });
@@ -301,7 +355,7 @@ export async function POST(req: NextRequest) {
     const step4Start = Date.now();
     try {
       const agent = new https.Agent({ rejectUnauthorized: !sslInsecure });
-      const nodesRes = await new Promise<{ status: number; data: any }>((resolve, reject) => {
+      const nodesRes = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
         const reqNodes = https.request(
           {
             hostname: targetHost,
@@ -331,8 +385,11 @@ export async function POST(req: NextRequest) {
         reqNodes.end();
       });
 
-      if (nodesRes.status === 200 && Array.isArray(nodesRes.data?.data)) {
-        discoveredNodes = nodesRes.data.data.map((n: any) => n.node).filter(Boolean);
+      const nodesList = pveList(nodesRes.data);
+      if (nodesRes.status === 200 && nodesList) {
+        discoveredNodes = nodesList
+          .map((entry) => (typeof entry.node === 'string' ? entry.node : ''))
+          .filter(Boolean);
         const nodeMatch = discoveredNodes.includes(targetNode);
 
         if (nodeMatch) {
@@ -382,7 +439,7 @@ export async function POST(req: NextRequest) {
     try {
       const agent = new https.Agent({ rejectUnauthorized: !sslInsecure });
       // Universal cluster resources test
-      const clusterRes = await new Promise<{ status: number; data: any }>((resolve, reject) => {
+      const clusterRes = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
         const reqCluster = https.request(
           {
             hostname: targetHost,
@@ -412,13 +469,14 @@ export async function POST(req: NextRequest) {
         reqCluster.end();
       });
 
-      if (clusterRes.status === 200 && Array.isArray(clusterRes.data?.data)) {
-        const list = clusterRes.data.data;
+      const clusterList = pveList(clusterRes.data);
+      if (clusterRes.status === 200 && clusterList) {
+        const list = clusterList;
         steps.push({
           name: 'Rilevamento Macchine Virtuali (Cluster & QEMU/LXC)',
           status: 'success',
           message: `Rilevate con successo ${list.length} macchine virtuali/container su Proxmox VE!`,
-          details: list.map((v: any) => ({
+          details: list.map((v) => ({
             vmid: v.vmid,
             name: v.name,
             node: v.node,
@@ -452,11 +510,11 @@ export async function POST(req: NextRequest) {
   const nodeMismatch = steps.find((s) => s.name.includes('Rilevamento Nodi') && s.status === 'warning');
 
   if (portFailed) {
-    recommendation = `Il container non riesce a connettersi all'indirizzo "${targetHost}:${targetPort}". Se Proxmox è attivo, verifica che "${targetHost}" sia l'IP corretto sulla LAN e che il firewall non blocchi la porta 8006. Aggiorna PROXMOX_HOST in /mnt/user0/appdata/_secrets/progetti.env.`;
+    recommendation = `Il container non riesce a connettersi all'indirizzo "${targetHost}:${targetPort}". Se Proxmox è attivo, verifica che "${targetHost}" sia l'IP corretto sulla LAN e che il firewall non blocchi la porta 8006. Aggiorna PROXMOX_HOST nelle variabili d'ambiente del container.`;
   } else if (authFailed) {
-    recommendation = `La porta 8006 è aperta e risponde rapidamente, ma Proxmox ha rifiutato le credenziali (HTTP 401). Verifica in progetti.env che PROXMOX_USER includa il realm (es. root@pam). Se usi un API Token, usa la sintassi PROXMOX_USER="utente@realm!nome_token" e il segreto UUID come PROXMOX_PASSWORD.`;
+    recommendation = `La porta 8006 è aperta e risponde rapidamente, ma Proxmox ha rifiutato le credenziali (HTTP 401). Verifica che PROXMOX_USER includa il realm (es. root@pam). Se usi un API Token, usa la sintassi PROXMOX_USER="utente@realm!nome_token" e il segreto UUID come PROXMOX_PASSWORD.`;
   } else if (nodeMismatch && discoveredNodes.length > 0) {
-    recommendation = `Autenticazione riuscita! Tuttavia il nome nodo impostato "${targetNode}" differisce dai nodi rilevati: [${discoveredNodes.join(', ')}]. Imposta PROXMOX_NODE="${discoveredNodes[0]}" in progetti.env.`;
+    recommendation = `Autenticazione riuscita! Tuttavia il nome nodo impostato "${targetNode}" differisce dai nodi rilevati: [${discoveredNodes.join(', ')}]. Imposta PROXMOX_NODE="${discoveredNodes[0]}" nelle variabili d'ambiente del container.`;
   } else {
     recommendation = `Tutti i controlli sono superati! Il sistema comunica correttamente e velocemente con Proxmox VE.`;
   }
