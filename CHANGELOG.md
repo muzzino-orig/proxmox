@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.90.2] - 2026-12-11
+
+### Changed
+- **GitHub Actions refreshed to latest major versions** in the publish workflow: `actions/checkout` v4 → v7, `docker/setup-qemu-action` v3 → v4, `docker/setup-buildx-action` v3 → v4, `docker/login-action` v3 → v4, `docker/metadata-action` v5 → v6 and `docker/build-push-action` v6 → v7. This removes the Node.js 20 runner deprecation warning.
+- **Low-risk dependency updates**: `react` and `react-dom` to 19.3.1, `@types/react` to 19.3.3, `postcss` to 8.5.34, `autoprefixer` to 10.7.1, `jose` to 6.3.1, `tailwind-merge` to 3.7.3, and `tailwindcss` / `@tailwindcss/postcss` to 4.3.5. Major-version upgrades (Next.js 16, TypeScript 7, ESLint 10, motion, lucide-react, `@types/node`) are intentionally deferred to a dedicated follow-up change.
+
 ## [0.90.1] - 2026-12-10
 
 ### Added
