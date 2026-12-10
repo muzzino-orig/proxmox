@@ -11,6 +11,10 @@ const nextConfig = (phase: string): NextConfig => ({
   },
   output: 'standalone',
   transpilePackages: ['motion'],
+  // Next.js 16 enables Turbopack by default. Declaring an (empty) Turbopack
+  // config satisfies the bundler check so the build runs on Turbopack while the
+  // webpack config below remains available for explicit `--webpack` usage.
+  turbopack: {},
   webpack: (config, {dev}) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.
