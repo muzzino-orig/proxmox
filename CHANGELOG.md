@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.91.0] - 2026-12-11
+
+### Changed
+- **Next.js 15 → 16.5.1** with Turbopack as the default bundler. Added an empty `turbopack: {}` config so production builds run on Turbopack while the existing webpack config stays available for explicit `--webpack` usage. Adopted the Next.js 16 TypeScript defaults (`jsx: react-jsx` and the `.next/dev/types` include).
+- **eslint-config-next 16.0.8 → 16.5.1**, aligned with Next.js 16. TypeScript remains 5.9.3 and ESLint remains 9.x: `@typescript-eslint` (pinned by `eslint-config-next`) requires `typescript < 6.1.0`, and `eslint-config-next` requires `eslint >= 9 < 10`, so TypeScript 7 and ESLint 10 are not compatible with this stack yet.
+- **motion 12 → 15.0.2**, **lucide-react 0 → 1.89.0**, and **@types/node 20 → 24.19.5** to match the Node 24 runtime.
+
+### Fixed
+- **GHCR multi-arch manifest cleanup**: disabled build attestations (`provenance: false` and `sbom: false`) in the Docker publish workflow so the registry publishes only the real `linux/amd64` and `linux/arm64` platform images, removing the `unknown/unknown` attestation manifests added by buildx v6+.
+- **cross-spawn command-injection advisory** resolved to 7.1.2 through `npm audit fix`.
+
 ## [0.90.2] - 2026-12-11
 
 ### Changed
