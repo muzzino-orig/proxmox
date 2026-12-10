@@ -89,7 +89,7 @@ export function VMList({
                   {errorMessage}
                 </p>
                 <p className="text-slate-400 text-xs mt-1">
-                  💡 Possibili cause: credenziali Proxmox (manca il realm es. <code className="text-orange-300">root@pam</code>), permessi utente PVE non sufficienti, oppure nome nodo errato in progetti.env.
+                  💡 Possibili cause: credenziali Proxmox (manca il realm es. <code className="text-orange-300">root@pam</code>), permessi utente PVE non sufficienti, oppure nome nodo errato nelle variabili d&apos;ambiente del container.
                 </p>
               </div>
             </div>

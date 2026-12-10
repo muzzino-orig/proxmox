@@ -62,7 +62,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # TASK 2: Cross-Repository Template Publishing (Root-Only Path Rule - v5.6 Enterprise Hardened)
+      # TASK 2: Cross-Repository Template Publishing (Root-Only Path Rule)
       - name: Publish Dynamic Unraid XML to Community Apps Store (Root-Only)
         if: github.ref == 'refs/heads/main'
         env:
@@ -82,7 +82,7 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git clone "https://x-access-token:${UNRAID_TEMPLATES_PAT}@github.com/${TARGET_REPO}.git" target_store
-          # ROOT-ONLY PATH RULE (v5.6): Copy exclusively to root, no subfolders or file duplication
+          # ROOT-ONLY PATH RULE: copy exclusively to the repository root, no subfolders
           cp "$PROJECT_XML" "target_store/$PROJECT_XML"
           cd target_store
           git add "$PROJECT_XML"

@@ -561,7 +561,7 @@ export function DiagnosticsModal({
                     <label className="block text-[11px] font-medium text-slate-400 mb-1">Host Proxmox IP</label>
                     <input
                       type="text"
-                      placeholder="192.168.1.248"
+                      placeholder="192.0.2.10"
                       value={customHost}
                       onChange={(e) => setCustomHost(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-orange-500 font-mono text-xs"
@@ -629,7 +629,7 @@ export function DiagnosticsModal({
         {/* Modal Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between text-xs text-slate-400">
           <span className="font-mono text-[11px]">
-            Host: {diagData?.config?.host || defaultHost || '192.168.1.xxx'}:8006
+            Host: {diagData?.config?.host || defaultHost || '192.0.2.10'}:8006
           </span>
           <button
             onClick={onClose}

@@ -29,8 +29,10 @@ export function createMagicPacket(macAddress: string): Buffer {
 
 export interface SendWolOptions {
   macAddress: string;
-  broadcastAddress?: string; // e.g. 192.168.1.255 (subnet-directed broadcast for Docker bridge)
-  targetIp?: string; // e.g. 192.168.1.248
+  /** Subnet-directed broadcast address (e.g. 192.0.2.255) or the global broadcast. */
+  broadcastAddress?: string;
+  /** Optional unicast target host; omitted when unset or loopback. */
+  targetIp?: string;
   ports?: number[]; // [9, 7]
 }
 
@@ -46,12 +48,15 @@ export interface WolSendResult {
  * Multi-destination dispatch ensures delivery even from Docker containers in bridge network mode.
  */
 export async function sendWakeOnLan(options: SendWolOptions): Promise<WolSendResult> {
-  const { macAddress, broadcastAddress = '192.168.1.255', targetIp = '192.168.1.248', ports = [9, 7] } = options;
+  const { macAddress, broadcastAddress = '255.255.255.255', targetIp, ports = [9, 7] } = options;
   const magicPacket = createMagicPacket(macAddress);
 
-  // Collect destination targets
+  // Collect destination targets (no private LAN defaults are ever hardcoded)
   const destinations: Array<{ address: string; port: number }> = [];
-  const targetAddresses = Array.from(new Set([broadcastAddress, '255.255.255.255', targetIp].filter(Boolean)));
+  const hasUsableTarget = Boolean(targetIp) && targetIp !== '127.0.0.1';
+  const targetAddresses = Array.from(
+    new Set([broadcastAddress, '255.255.255.255', hasUsableTarget ? (targetIp as string) : ''].filter(Boolean))
+  );
 
   for (const addr of targetAddresses) {
     for (const port of ports) {

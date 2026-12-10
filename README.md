@@ -4,27 +4,28 @@
 [![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8?style=flat-square&logo=tailwind-css)](https://tailwindcss.com/)
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-PostgreSQL-c5f74f?style=flat-square)](https://orm.drizzle.team/)
-[![Docker](https://img.shields.io/badge/Docker-Multi--Stage-2496ed?style=flat-square&logo=docker)](https://www.docker.com/)
+[![Docker](https://img.shields.io/badge/Docker-2--Stage-2496ed?style=flat-square&logo=docker)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 An enterprise-grade, full-stack Progressive Web Application (PWA) designed for remote orchestration, energy efficiency, and high-availability management of a bare-metal **Proxmox VE** hypervisor and its hosted Virtual Machines / LXC Containers.
 
-Originally designed and architected in **Google AI Studio**, this project enables on-demand power management for a high-performance homelab host (AMD Ryzen 9 5900X + dedicated GPU) via Wake-on-LAN, real-time node hardware telemetry, and coordinated startup/shutdown of mutually exclusive VM workload profiles (such as Office Stable vs. PCIe GPU Passthrough Gaming).
+The application is hardware-agnostic: **no CPU model, VM id, RAM size or profile table is ever hardcoded**. Everything is driven by a single JSON configuration deployed on the Proxmox host (`/usr/local/bin/vm-boot-menu.json`) and published to the Web App as a versioned snapshot.
 
 ---
 
 ## Key Features
 
 - **Wake-on-LAN (WoL) Engine**: Dispatches UDP Magic Packets across subnet broadcast addresses (`ports 9 and 7`) from containerized environments (bridge mode compatible) to power on physical hardware on demand.
-- **Dual-Sided Distributed Architecture**:
-  - **Web Control Plane**: Containerized Next.js 15 PWA running 24/7 on an always-on low-power host (e.g., Unraid OS).
-  - **Host Hypervisor Plane**: Bare-metal boot shell orchestrator (`proxmox/vm-boot-menu.sh`) executing on the physical Proxmox VE host at early boot.
-- **Atomic State-Pull Profile Staging**: Administrators can stage a boot profile in web RAM (10-minute TTL). When the Proxmox host boots, it queries the web app via a non-blocking HTTP probe, consumes the profile atomically, and reallocates CPU, RAM, and PCIe/USB resources automatically without human interaction.
-- **Hardware Arbitration & Mutual Exclusion**: Solves IOMMU conflicts for physical PCIe hardware (NVIDIA GPU + Bluetooth dongle) shared between distinct Windows VMs (VM 100 Stable vs. VM 105 Gaming) by dynamically managing assignments and preventing kernel crashes.
-- **Backend-for-Frontend (BFF) Security**: Protects against browser Private Network Access (PNA) blocks by routing all Proxmox API communication through the server-side Next.js Node.js runtime. No internal IPs or Proxmox secrets are ever exposed to the client.
-- **Dual-Mode Operation (Production vs. Sandbox Simulation)**: Seamlessly operates against live Proxmox VE APIs in production, or gracefully degrades to an in-memory dynamic simulation in development, preview, or cloud sandbox environments.
-- **Zero-Trust Hardened Container**: Multi-stage Dockerfile (3-Stage Deps Injection) running under an unprivileged user (`nextjs:nodejs` UID/GID 1001) with automated, zero-touch PostgreSQL database provisioning and Drizzle migrations.
-- **GitOps CI/CD**: Automatic image compilation on GitHub Actions with Buildx GHA caching, published to GitHub Container Registry (`ghcr.io`), and automated cross-repo publishing of the Unraid Community Apps XML template.
+- **Dual-Plane Distributed Architecture**:
+  - **Web Control Plane (always-on)**: Containerized Next.js 15 PWA + Node.js BFF running 24/7 on a low-power host (for example Unraid OS).
+  - **Host Hypervisor Plane (on-demand)**: JSON-driven shell orchestrator (`/usr/local/bin/vm-boot-menu.sh`) executing on the physical Proxmox VE host at early boot.
+- **Authenticated Push-Sync (host → Web App)**: The host publishes its resolved boot-profile catalog (`vm-boot-menu.sh --list-json`) to `POST /api/proxmox/boot-profiles/sync`, so the dashboard stays fully functional while the hypervisor is powered off. Pushes happen manually (`--sync`, strict) and automatically in the background at first boot (best-effort, non-blocking).
+- **Authenticated Atomic State-Pull (Web App → host)**: At early boot the host consumes a staged profile exactly once via `GET /api/proxmox/boot-profile?consume=true` (10-minute RAM-only TTL, entry deleted on read).
+- **Hardware Arbitration & Mutual Exclusion**: The host script resolves CPU SMT pairs, HugePages-backed RAM pools and exclusive PCIe/USB devices (GPU passthrough, Bluetooth dongle) with blocking validation errors, preventing IOMMU conflicts and kernel crashes.
+- **Backend-for-Frontend (BFF) Security**: All Proxmox API traffic is proxied server-side. Browser code only ever calls relative paths; internal IPs, MAC addresses and Proxmox credentials never reach the client.
+- **Dual-Mode Operation**: Live Proxmox VE APIs in production, or a complete in-memory simulation (`ENABLE_SIMULATION=true`) for development, CI and cloud sandboxes.
+- **Zero-Trust Hardened Container**: Lean 2-stage standalone Dockerfile running as an unprivileged user (`nextjs:nodejs` UID/GID 1001) with zero-touch PostgreSQL provisioning and Drizzle migrations.
+- **GitOps CI/CD**: GitHub Actions builds and publishes to `ghcr.io`, then pushes the root-level `proxmox.xml` Unraid Community Apps template.
 
 ---
 
@@ -32,38 +33,37 @@ Originally designed and architected in **Google AI Studio**, this project enable
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                          ALWAYS-ON LOW-POWER HOST (e.g. Unraid)         │
+│                     ALWAYS-ON LOW-POWER HOST (Web Plane)                │
 │                                                                         │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
 │  │  Container: proxmox_manager (Next.js 15 PWA + Node.js BFF)        │  │
 │  │                                                                   │  │
-│  │  - Web UI / PWA (Client Components, Tailwind v4, Lucide)          │  │
-│  │  - In-Memory State & Log Buffer (1-hour TTL, Zero Disk Writes)    │  │
-│  │  - WoL Magic Packet Generator (UDP 9 / 7 Multi-Destination)       │  │
-│  │  - Proxmox API Client (pveproxy 501 fix, Connection Pooling)      │  │
-│  │  - Boot Profile Staging Cache (/api/proxmox/boot-profile)         │  │
-│  └───────────────────▲───────────────────────────────▲───────────────┘  │
-└──────────────────────┼───────────────────────────────┼──────────────────┘
-                       │                               │
-         (1) UDP WoL   │                               │ (3) HTTP State-Pull Probe
-         Magic Packet  │                               │     (/boot-profile?consume=true)
-                       │                               │
-┌──────────────────────▼───────────────────────────────▼──────────────────┐
-│                      PHYSICAL HARDWARE HOST (Proxmox VE)                │
+│  │  - Web UI / PWA (React 19, Tailwind v4, Lucide)                   │  │
+│  │  - Boot-profile catalog persisted in PostgreSQL (Drizzle)         │  │
+│  │  - Volatile staged profile (RAM only, 10-minute TTL)              │  │
+│  │  - In-memory log ring buffer (1-hour TTL, zero disk writes)       │  │
+│  │  - WoL Magic Packet generator (UDP 9 / 7)                         │  │
+│  │  - Proxmox API client (explicit Content-Length, pveproxy 501 fix) │  │
+│  └──────────▲──────────────────────────────▲─────────────────────────┘  │
+└─────────────┼──────────────────────────────┼────────────────────────────┘
+              │                              │
+   (1) UDP WoL │        (2) HTTP Push-Sync   │  (3) HTTP State-Pull
+   Magic Packet │   POST /boot-profiles/sync │   GET /boot-profile?consume=true
+              │        (Bearer token)        │      (Bearer token)
+┌──────────────┴─────────────────────────────┴────────────────────────────┐
+│                    PHYSICAL PROXMOX VE HOST (Host Plane)                │
 │                                                                         │
-│  Hardware: AMD Ryzen 9 5900X (12C/24T), 64GB RAM, NVIDIA GPU            │
+│  Early boot: /usr/local/bin/vm-boot-menu.sh                             │
+│  - Reads /usr/local/bin/vm-boot-menu.json (single source of truth)      │
+│  - Validates CPU SMT pairs, HugePages RAM pool, PCIe/USB exclusivity    │
+│  - Pulls the staged profile (State-Pull) and applies it with `qm set`   │
+│  - Pushes the resolved catalog back to the Web App (Push-Sync)          │
 │                                                                         │
-│  Early Boot: proxmox/vm-boot-menu.sh                                    │
-│  - Probes Unraid Web App for staged profile                             │
-│  - Reconfigures CPU / RAM allocation via `qm set`                       │
-│  - Attaches/Detaches PCIe GPU & USB devices dynamically                 │
-│                                                                         │
-│  Workload Execution:                                                    │
-│  - Profile 1: VM 100 (Stable: 16 vCPU, 54GB RAM, GPU + BT)              │
-│  - Profile 2: VM 100 (Stable Light) + VM 105 (Gaming: GPU + BT)         │
-│  - Profile 3: Host Linux Desktop GUI (LightDM)                          │
-│  - Profile 4: Bare Proxmox CLI Shell (Energy Saver)                     │
-│  - Profile 5: Clean ACPI Shutdown of all running VMs                    │
+│  Profile types (defined in JSON, not in application code):              │
+│  - vm_profile   : start a set of guests with resolved CPU/RAM/hardware  │
+│  - host_gui     : start the host desktop environment (optional BT)      │
+│  - host_shell   : headless host terminal, minimum power                 │
+│  - shutdown_all : clean ACPI shutdown of every running guest            │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -75,27 +75,51 @@ Originally designed and architected in **Google AI Studio**, this project enable
 | :--- | :--- | :--- |
 | **Framework** | [Next.js 15](https://nextjs.org/) (App Router) | React 19, TypeScript strict mode, standalone build |
 | **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) | `@tailwindcss/postcss`, `tw-animate-css`, `clsx`, `tailwind-merge` |
-| **UI Components** | React 19, [Lucide React](https://lucide.dev/), `motion` | Rich dashboards, dynamic modals, live telemetry gauges |
-| **Database & ORM** | [PostgreSQL](https://www.postgresql.org/) & [Drizzle ORM](https://orm.drizzle.team/) | Native migrations, zero-touch provisioning, graceful fallback |
+| **UI Components** | React 19, [Lucide React](https://lucide.dev/), `motion` | Data-driven dashboard, dynamic modals, live telemetry |
+| **Database & ORM** | [PostgreSQL](https://www.postgresql.org/) & [Drizzle ORM](https://orm.drizzle.team/) | Native migrations, zero-touch provisioning, mock fallback |
+| **Validation** | Zod v4 | Fail-fast env validation and the v2.1 snapshot contract |
 | **Authentication** | Stateless JWT (`jose`, `bcryptjs`) | HttpOnly, Secure, SameSite=Lax, sliding window session |
-| **Security Shield** | In-Memory Sliding Window | 12-hour lockout after 6 consecutive failed login attempts |
-| **Hypervisor API** | Proxmox VE REST API | Ticket session and API token support, HTTP 501 chunking fix |
-| **Containerization**| Docker (Multi-stage) | 3-stage deps injection, Alpine LTS base, non-root `nextjs:nodejs` |
-| **CI/CD** | GitHub Actions | Docker Buildx, GHA layer caching, GHCR publishing, Unraid template push |
+| **Security Shield** | In-memory sliding window | 12-hour lockout after 6 consecutive failed logins |
+| **Hypervisor API** | Proxmox VE REST API | Ticket session and API token support, explicit `Content-Length` |
+| **Containerization** | Docker (2-stage standalone) | Alpine LTS base, non-root `nextjs:nodejs`, sub-220 MB |
+| **CI/CD** | GitHub Actions | Buildx with GHA caching, GHCR publishing, Unraid template push |
 
 ---
 
-## Boot Profiles Specification
+## Boot Profile Contract (v2.1)
 
-To prevent hardware lockups caused by sharing a single physical PCIe GPU (e.g. RTX 5070 Ti) across multiple virtual machines, the system defines 5 mutually exclusive operational profiles:
+The host configuration is the **single source of truth**. The Web App never invents profiles: it renders whatever snapshot the host pushed.
 
-| Key | Profile Label | VM 100 (Stable) | VM 105 (Gaming) | PCIe GPU & USB Dongle |
-| :---: | :--- | :--- | :--- | :--- |
-| **`1`** *(Default)* | **Windows Stable Exclusive** | 16 vCPU, 54GB RAM, `-vga none` | Stopped / Detached | Bound to **VM 100** |
-| **`2`** | **Stable & Gaming Dual VM** | 4 vCPU, 8GB RAM, `-vga virtio` | 12 vCPU, 46GB RAM, `-vga none` | Bound to **VM 105** |
-| **`3`** | **Desktop Linux Host GUI** | Stopped / Detached | Stopped / Detached | Bound to host display (`lightdm`) |
-| **`4`** | **Shell Proxmox CLI Only** | Stopped / Detached | Stopped / Detached | Host terminal only; minimum power |
-| **`5`** | **ACPI Clean Shutdown** | Clean shutdown sent | Clean shutdown sent | All hardware released |
+Snapshot envelope:
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `ram_pool_gib` | int | Resolved RAM pool in GiB (derived from `HugePages_Total`) |
+| `ram_pool_mib` | int | Same pool expressed in MiB |
+| `ram_pool_source` | string | Where the pool value came from (HugePages or fallback) |
+| `default_profile` | string | Profile id applied when the boot countdown expires |
+| `profiles` | array | Profile entries (at least one) |
+
+Profile entries (discriminated by `type`):
+
+| Type | Extra fields | Behaviour |
+| :--- | :--- | :--- |
+| `vm_profile` | `vms[]` with `vmid`, `name`, `cores`, `affinity`, `ram_pct`, `ram_gib`, `ram_mib`, `gpu`, `bluetooth`, `vga` | Starts the listed guests with resolved resources |
+| `host_gui` | optional `bluetooth` | Starts the host desktop environment |
+| `host_shell` | — | Headless host terminal only |
+| `shutdown_all` | — | Clean ACPI shutdown of every running guest |
+
+Dashboard actions map to two mutually exclusive branches:
+
+| Scenario | Action | What happens |
+| :--- | :--- | :--- |
+| Host **offline** | `Prenota e Avvia con WoL` | Stage the profile, then send a Magic Packet (Stage + WoL) |
+| Host **online**, `shutdown_all` | `Spegni Tutte le VM (Senza Riavvio)` | Direct REST shutdown of every guest; no staging, no reboot |
+| Host **online**, other profiles | `Prenota e Riavvia Nodo` | Stage the profile, then trigger a native node reboot; Proxmox shuts guests down cleanly before restarting (Stage + Host Reboot) |
+| Any staged profile | `Annulla prenotazione` | `DELETE /api/proxmox/boot-profile` cancels the reservation |
+
+> [!IMPORTANT]
+> Profile switching on a live node always goes through a host reboot, because early-boot resource allocation (SMT pinning, HugePages, PCIe passthrough) cannot be changed safely on a running kernel. The dashboard requires explicit confirmation whenever guests are currently running.
 
 ---
 
@@ -105,82 +129,97 @@ To prevent hardware lockups caused by sharing a single physical PCIe GPU (e.g. R
 .
 ├── .github/
 │   └── workflows/
-│       └── docker-publish.yml     # CI/CD: Multi-arch GHCR build & Unraid XML push
+│       └── docker-publish.yml     # CI/CD: GHCR build & root-only Unraid XML push
 ├── app/
 │   ├── api/
 │   │   ├── auth/                  # Stateless authentication (login, logout, session)
-│   │   ├── health/                # Docker & Service Worker healthcheck endpoint
-│   │   └── proxmox/               # BFF endpoints: status, wol, vms, shutdown, boot-profile
+│   │   ├── health/                # Container and Service Worker healthcheck
+│   │   └── proxmox/               # BFF endpoints: status, wol, vms, shutdown,
+│   │                              #   boot-profile, boot-profiles, boot-profiles/sync
 │   ├── globals.css                # Tailwind CSS v4 directives
 │   ├── layout.tsx                 # Root layout, PWA metadata, idle SW registrar
 │   ├── manifest.ts                # Web App Manifest (standalone PWA)
-│   └── page.tsx                   # Master interactive management dashboard
+│   └── page.tsx                   # Interactive management dashboard
 ├── components/
-│   ├── BootProfileModal.tsx       # Pre-boot hardware profile selection modal
+│   ├── BootProfileModal.tsx       # Data-driven profile selection (from the synced catalog)
 │   ├── DiagnosticsModal.tsx       # Live in-memory network & API diagnostics trace
-│   ├── NodeDetailsModal.tsx       # Detailed host kernel & cluster inspection modal
-│   ├── ServerStatusBar.tsx        # Power status header, quick actions, WoL trigger
-│   ├── ShutdownAllVMsModal.tsx    # Controlled ACPI shutdown modal for all VMs
+│   ├── NodeDetailsModal.tsx       # Host kernel & cluster inspection modal
+│   ├── ServerStatusBar.tsx        # Power status, 5-slot action bar, staged-profile banner
+│   ├── ShutdownAllVMsModal.tsx    # Controlled ACPI shutdown modal for all guests
 │   ├── ShutdownConfirmationModal.tsx # Host ACPI shutdown confirmation modal
-│   └── VMList.tsx                 # VM list, status cards, and workload power controls
+│   └── VMList.tsx                 # Guest list, status cards, workload controls
+├── drizzle/                       # Generated SQL migrations and snapshots
 ├── lib/
 │   ├── auth.ts                    # JWT signing, sliding session cookies, brute-force guard
-│   ├── bootProfile.ts             # In-memory volatile profile staging (10-minute TTL)
-│   ├── memoryLogger.ts            # High-performance in-memory ring logger (1h TTL)
-│   ├── proxmox.ts                 # Proxmox VE REST client + dynamic simulation engine
-│   ├── utils.ts                   # Type-safe error handlers, client IP extractors
+│   ├── bootProfile.ts             # Catalog persistence, volatile staging, sync-token auth
+│   ├── bootProfileTypes.ts        # Zod v2.1 snapshot contract (schema + types)
+│   ├── formatters.ts              # Byte / uptime / load formatting helpers
+│   ├── memoryLogger.ts            # In-memory ring logger (1-hour TTL, max 1000 entries)
+│   ├── proxmox.ts                 # Proxmox VE REST client + simulation engine
+│   ├── utils.ts                   # Type-safe error handling, client IP extraction
 │   └── wol.ts                     # Multi-destination UDP Magic Packet builder & sender
 ├── proxmox/
-│   └── vm-boot-menu.sh            # Physical host shell orchestrator (runs at PVE boot)
+│   ├── vm-boot-menu.sh            # Host boot orchestrator (deploy to /usr/local/bin/)
+│   └── vm-boot-menu.json.example  # Sanitized configuration template (tracked)
 ├── public/
-│   └── sw.js                      # Physical PWA Service Worker
+│   └── sw.js                      # PWA Service Worker
 ├── scripts/
 │   ├── init-db.js                 # Automatic database creation
-│   ├── migrate.js                 # Native Drizzle database migrator
-│   └── seed-admin.js              # Idempotent administrator account provisioning
+│   ├── migrate.js                 # Native Drizzle migrator
+│   └── seed-admin.js              # Idempotent admin provisioning
 ├── src/
-│   └── env.ts                     # Fail-fast Zod environment validation with fallbacks
-├── .env.example                   # Environment configuration template
-├── GEMINI.md                      # Authoritative AGY system rules and directives
-├── ARCHITECTURE.md                # Comprehensive system architecture specifications
-├── Dockerfile                     # Lean multi-stage build (<220MB standalone, ignores /proxmox)
+│   ├── db/                        # Drizzle schema and connection factory
+│   └── env.ts                     # Fail-fast Zod environment validation
+├── .agents/                       # Local agent rules, skills and plugins (gitignored)
+├── AGENTS.md                      # Authoritative engineering rules and directives
+├── ARCHITECTURE.md                # Comprehensive system architecture specification
+├── CHANGELOG.md                   # Release history (Keep a Changelog)
+├── Dockerfile                     # Lean 2-stage standalone build (<220 MB)
 ├── docker-compose.yml             # PullOps deployment configuration
-├── entrypoint.sh                  # Synchronous zero-touch container startup script
+├── entrypoint.sh                  # Zero-touch container startup script
 ├── next.config.ts                 # Next.js standalone output configuration
-└── proxmox.xml                    # Unraid Community Applications XML template
+└── proxmox.xml                    # Unraid Community Applications template (root only)
 ```
+
+> [!NOTE]
+> `proxmox/vm-boot-menu.json` (the real configuration with your actual hardware, VM ids and sync token) is **gitignored**. Only the sanitized `vm-boot-menu.json.example` is tracked; keep both aligned when changing the schema.
 
 ---
 
 ## Configuration & Environment Variables
 
-All sensitive values must be provided via server environment variables. Copy `.env.example` to configure your environment:
+All sensitive values are provided through server environment variables. Copy `.env.example` to configure your environment:
 
 ```bash
-cp .env.example .env
+cp .env.example .env.local
 ```
 
 | Variable | Description | Default / Example | Required in Prod |
 | :--- | :--- | :--- | :---: |
 | `NODE_ENV` | Runtime environment (`development`, `production`, `test`) | `production` | Yes |
-| `STRICT_ENV_VALIDATION`| Enforce fail-fast schema validation at boot | `true` | Recommended |
+| `STRICT_ENV_VALIDATION` | Enforce fail-fast schema validation at boot | `true` | Recommended |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@host:5432/` | Yes |
-| `PROJECT_DB_NAME` | Database name auto-created on host PostgreSQL | `proxmox_manager` | Yes |
-| `AUTH_SECRET` | 32+ character key for JWT token signing | `<RANDOM_SECRET_KEY>` | Yes |
-| `COOKIE_SECURE` | Set `true` if behind HTTPS reverse proxy; `false` on HTTP LAN | `false` | Yes |
+| `PROJECT_DB_NAME` | Database name auto-created on the host PostgreSQL | `proxmox_manager` | Yes |
+| `AUTH_SECRET` | 32+ character key for JWT signing | `<RANDOM_SECRET_KEY>` | Yes |
+| `COOKIE_SECURE` | `true` behind an HTTPS reverse proxy; `false` on HTTP LAN | `false` | Yes |
 | `INIT_ADMIN_EMAIL` | Auto-seeded admin user email | `admin@homelab.local` | Yes |
 | `INIT_ADMIN_PASSWORD` | Auto-seeded admin password | `<SECURE_PASSWORD>` | Yes |
-| `PROXMOX_HOST` | IP address or hostname of Proxmox VE | `192.168.1.xxx` | Yes |
+| `PROXMOX_HOST` | IP address or hostname of the Proxmox VE server | `x.x.x.x` | Yes |
 | `PROXMOX_PORT` | Proxmox VE web/API port | `8006` | Yes |
 | `PROXMOX_NODE` | Target Proxmox cluster node name | `pve` | Yes |
 | `PROXMOX_USER` | Proxmox username or API Token ID | `root@pam` or `user@pve!token` | Yes |
 | `PROXMOX_PASSWORD` | Proxmox password or API Token Secret | `<PROXMOX_SECRET>` | Yes |
-| `PROXMOX_SSL_INSECURE`| Allow self-signed SSL/TLS certificates on Proxmox | `true` | Yes |
-| `PROXMOX_MAC_ADDRESS` | Network interface MAC address for Wake-on-LAN | `xx:xx:xx:xx:xx:xx` | Yes |
-| `PROXMOX_WOL_BROADCAST`| Broadcast IP of the LAN subnet for WoL packets | `192.168.1.255` | Yes |
+| `PROXMOX_SSL_INSECURE` | Allow self-signed TLS certificates on Proxmox | `true` | Yes |
+| `PROXMOX_MAC_ADDRESS` | NIC MAC address used for Wake-on-LAN | `xx:xx:xx:xx:xx:xx` | Yes |
+| `PROXMOX_WOL_BROADCAST` | Broadcast IP of the LAN subnet for WoL packets | `x.x.x.x` | Yes |
+| `BOOT_PROFILES_SYNC_TOKEN` | Shared secret for the host boot-profile channel | `<RANDOM_TOKEN>` | Yes |
+| `ENABLE_SIMULATION` | Run without LAN reachability or a live database | `false` | No |
+
+> [!IMPORTANT]
+> `BOOT_PROFILES_SYNC_TOKEN` authenticates **both** directions of the dual-plane contract: `POST /api/proxmox/boot-profiles/sync` (Push-Sync) and `GET /api/proxmox/boot-profile?consume=true` (atomic State-Pull). The same value must be set as `settings.webapp_sync_token` in `/usr/local/bin/vm-boot-menu.json` on the host. Requests carry it as `Authorization: Bearer <token>`.
 
 > [!CAUTION]
-> **Zero Secrets in Git**: Never commit `.env` or any file containing real passwords, private tokens, or IP addresses to source control. `.env.example` contains sanitized placeholders only.
+> **Zero Secrets in Git**: Never commit `.env` files, real passwords, tokens, private LAN IPs, MAC addresses or personal host paths. `.env.example` contains sanitized placeholders only.
 
 ---
 
@@ -188,38 +227,35 @@ cp .env.example .env
 
 ### 1. Local Development (Live Homelab & Offline Simulation)
 
-When developing locally on the homelab network, the application connects directly to all real resources:
+On the homelab network the application connects directly to real resources:
 - **Proxmox VE REST API** (`https://<PROXMOX_HOST>:8006`)
-- **Live PostgreSQL Database** (via `DATABASE_URL` in `.env.local`)
-- **Subnet Broadcast for WoL** (via `PROXMOX_WOL_BROADCAST`)
-
-To configure your local environment, create a `.env.local` file (automatically ignored by git):
+- **Live PostgreSQL database** (via `DATABASE_URL`)
+- **Subnet broadcast for WoL** (via `PROXMOX_WOL_BROADCAST`)
 
 ```bash
 # 1. Install dependencies (strictly npm)
 npm install
 
-# 2. Configure local secrets and connection strings in .env.local
+# 2. Configure local secrets and connection strings (.env.local is gitignored)
 cp .env.example .env.local
-# Edit .env.local with your real Proxmox credentials, IPs, and PostgreSQL connection string
+# Edit .env.local with your real Proxmox credentials, IPs and PostgreSQL URL
 
-# 3. Run Next.js development server
+# 3. Run the development server
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 > [!IMPORTANT]
-> **Google AI Studio Preview Requirement**:
-> When running or previewing this project inside **Google AI Studio**, you **MUST** set `ENABLE_SIMULATION=true` (e.g. in `.env.local` or environment settings). Because Google AI Studio operates within an isolated cloud sandbox, private RFC1918 LAN addresses (such as `192.168.1.xxx` and host PostgreSQL instances) cannot be routed. Setting `ENABLE_SIMULATION=true` ensures the preview renders instantaneously using the in-memory simulation engine, mock VMs, and preview admin credentials (`aaa@aaa.it` / `12345678`) without network timeouts.
+> **Sandbox / CI Preview**: in isolated environments (Google AI Studio, GitHub Actions) private RFC1918 addresses and host databases cannot be routed. Set `ENABLE_SIMULATION=true` to run the full dashboard against the in-memory simulation engine, the mock boot-profile catalog and sanitized development credentials.
 
 ### 2. Building for Production Locally
 
 ```bash
-# Compile Next.js standalone application
-npm run build
+# Compile the Next.js standalone application
+ENABLE_SIMULATION=true npm run build
 
-# Start production server
+# Start the production server
 npm start
 ```
 
@@ -229,7 +265,7 @@ npm start
 services:
   web_app:
     container_name: proxmox_manager_web
-    image: ghcr.io/muzzino-orig/proxmox:latest
+    image: ghcr.io/<your-org>/proxmox:latest
     ports:
       - "3008:3000"
     env_file:
@@ -246,42 +282,59 @@ services:
 ```
 
 Run:
+
 ```bash
 docker compose up -d
 ```
 
 ### 4. Deployment on Unraid OS (Community Applications)
 
-1. The repository publishes an automated XML template (`proxmox.xml`) directly to the root of your Unraid templates repository.
+1. The repository publishes `proxmox.xml` to the **root** of your Unraid templates repository.
 2. Search for **Proxmox Control Center** (`proxmox_manager`) in the Unraid Community Apps store.
-3. Configure the variables (Proxmox IP, MAC address, Database URL, Auth Secret) in the Unraid web interface.
-4. Click **Apply**. The container will boot on port `3008:3000`, run migrations automatically, seed the admin account, and start the service.
+3. Configure the variables (Proxmox IP, MAC address, Database URL, Auth Secret, `BOOT_PROFILES_SYNC_TOKEN`).
+4. Click **Apply**. The container boots on `3008:3000`, runs migrations, seeds the admin account and starts serving.
 
 ---
 
 ## Physical Host Setup (Proxmox VE)
 
-To enable automatic profile consumption at early boot:
+1. Copy the orchestrator to `/usr/local/bin/`:
+   ```bash
+   sudo cp proxmox/vm-boot-menu.sh /usr/local/bin/vm-boot-menu.sh
+   sudo chmod +x /usr/local/bin/vm-boot-menu.sh
+   ```
+2. Create the configuration from the sanitized template and fill in your real values:
+   ```bash
+   sudo cp proxmox/vm-boot-menu.json.example /usr/local/bin/vm-boot-menu.json
+   sudo nano /usr/local/bin/vm-boot-menu.json
+   ```
+   Set at minimum:
+   - `settings.webapp_host` / `settings.webapp_port` → address of the Web App container
+   - `settings.webapp_sync_token` → the same value as `BOOT_PROFILES_SYNC_TOKEN`
+   - `hardware.gpu.config`, `hardware.bluetooth.usb_id` → your real passthrough devices
+   - `vms` → your real guest ids and names
+3. Validate before rebooting:
+   ```bash
+   sudo /usr/local/bin/vm-boot-menu.sh --test          # blocking validation
+   sudo /usr/local/bin/vm-boot-menu.sh --sync          # publish the catalog now (strict)
+   sudo /usr/local/bin/vm-boot-menu.sh --list-json     # preview the v2.1 snapshot
+   ```
+4. Trigger the menu at early boot on the physical TTY (systemd unit or `/etc/rc.local`):
+   ```bash
+   /usr/local/bin/vm-boot-menu.sh
+   ```
+   At first boot the script pushes the catalog in the background (best-effort), then pulls any staged profile and applies it.
 
-1. Copy [`proxmox/vm-boot-menu.sh`](file:///c:/Users/muzzino/Documents/antigravity/proxmox/proxmox/vm-boot-menu.sh) to `/root/vm-boot-menu.sh` on the Proxmox VE host.
-2. Edit `WEBAPP_HOST` and `WEBAPP_PORT` inside the script to point to your Unraid container:
-   ```bash
-   WEBAPP_HOST="192.168.1.xxx" # IP of your Unraid server
-   WEBAPP_PORT="3008"
-   ```
-3. Make the script executable:
-   ```bash
-   chmod +x /root/vm-boot-menu.sh
-   ```
-4. Configure systemd or `/etc/rc.local` to execute `/root/vm-boot-menu.sh` on the physical TTY at boot.
+Useful orchestrator flags: `--test`, `--sync`, `--list-json`, `--dry-run <profile>`, `--profile <id>`, `--config <path>`.
 
 ---
 
 ## Contributing & Development Governance
 
-When modifying or extending this codebase, all developers and AI assistants **MUST** review and adhere to:
-- [`GEMINI.md`](GEMINI.md): Authoritative system rules and engineering directives for Antigravity (AGY).
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): Comprehensive system architecture specifications.
+Every developer and AI assistant **MUST** review and follow:
+- [`AGENTS.md`](AGENTS.md): Authoritative engineering rules, git gates and architecture directives.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): Comprehensive system architecture specification.
+- [`CHANGELOG.md`](CHANGELOG.md): Release history in Keep a Changelog format.
 
 ---
 

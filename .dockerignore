@@ -2,6 +2,12 @@ node_modules
 .next
 .next-dev
 .git
+.github
+.agents
+.codegraph
+.trace-mcp
+.trace.json
+proxmox
 .env*
 !.env.example
 *.log

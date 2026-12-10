@@ -4,9 +4,10 @@ const { drizzle } = require('drizzle-orm/node-postgres');
 const { migrate } = require('drizzle-orm/node-postgres/migrator');
 
 /**
- * Native Enterprise Migrator (v4.12 Enterprise Hardened)
- * Executes native migrations via drizzle-orm instead of CLI drizzle-kit to prevent Alpine zombies.
- * Guarantees connection pool closure upon completion or error.
+ * Native database migrator.
+ * Executes native migrations via drizzle-orm instead of the drizzle-kit CLI to
+ * prevent Alpine zombie processes and guarantees connection pool closure on
+ * completion or error.
  */
 async function runMigrate() {
   const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/';
