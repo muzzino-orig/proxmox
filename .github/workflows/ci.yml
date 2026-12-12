@@ -39,6 +39,9 @@ jobs:
       - name: Lint (eslint)
         run: npm run lint
 
+      - name: Unit & integration tests (vitest)
+        run: npm test
+
       - name: Production build (simulation parity)
         run: ENABLE_SIMULATION=true npm run build
 

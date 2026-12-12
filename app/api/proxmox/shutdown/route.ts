@@ -3,6 +3,7 @@ import { requireAuthSession } from '@/lib/auth';
 import { shutdownProxmoxNode } from '@/lib/proxmox';
 import { env } from '@/src/env';
 import { addAppLog } from '@/lib/memoryLogger';
+import { recordActivityEvent } from '@/lib/activityLog';
 import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +24,13 @@ export async function POST() {
       details: `Comando di spegnimento inviato al nodo ${env.PROXMOX_NODE}`,
       triggeredBy: session.email,
     });
+
+    // Durable lifecycle event (Directive 10 exception): RAM trace stays as-is.
+    void recordActivityEvent(
+      'SHUTDOWN_REQUESTED',
+      `ACPI shutdown command sent to node ${env.PROXMOX_NODE}`,
+      session.email
+    );
 
     return NextResponse.json(res);
   } catch (error: unknown) {

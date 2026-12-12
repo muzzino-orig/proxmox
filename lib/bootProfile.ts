@@ -15,6 +15,7 @@ import { db, shouldUseMockDb } from '@/src/db';
 import { bootProfileSnapshots } from '@/src/db/schema';
 import { env } from '@/src/env';
 import { addAppLog } from './memoryLogger';
+import { recordActivityEvent } from './activityLog';
 import {
   bootProfileSnapshotSchema,
   profileIdSchema,
@@ -199,6 +200,12 @@ export function setPendingBootProfile(
     triggeredBy,
   });
 
+  void recordActivityEvent(
+    'BOOT_PROFILE_STAGED',
+    `Boot profile staged: [${profileStr}] ${profileName}`,
+    triggeredBy
+  );
+
   return getPendingBootProfile(false);
 }
 
@@ -250,6 +257,11 @@ export function getPendingBootProfile(consume: boolean = false): PendingBootProf
       details: `Profile [${pending.profile}] atomically consumed by the Proxmox VE boot script`,
       triggeredBy: 'proxmox-boot-script',
     });
+    void recordActivityEvent(
+      'BOOT_PROFILE_CONSUMED',
+      `Profile [${pending.profile}] atomically consumed by the Proxmox VE boot script`,
+      'proxmox-boot-script'
+    );
     bootProfileGlobal.__proxmoxPendingBootProfile = null;
   }
 
@@ -269,6 +281,11 @@ export function clearPendingBootProfile(triggeredBy: string = 'admin'): boolean 
     details: `Staged profile [${pending.profile}] cancelled before consumption`,
     triggeredBy,
   });
+  void recordActivityEvent(
+    'BOOT_PROFILE_CLEARED',
+    `Staged profile [${pending.profile}] cancelled before consumption`,
+    triggeredBy
+  );
   return true;
 }
 

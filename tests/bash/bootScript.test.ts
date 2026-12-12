@@ -1,0 +1,109 @@
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const HARNESS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'harness.sh');
+
+interface CaseResult {
+  status: number;
+  output: string;
+}
+
+function runCase(caseName: string): CaseResult {
+  try {
+    const output = execFileSync('bash', [HARNESS, caseName], { encoding: 'utf8' });
+    return { status: 0, output };
+  } catch (err: unknown) {
+    const e = err as { status?: number; stdout?: string; message?: string };
+    return { status: e.status ?? 1, output: e.stdout ?? e.message ?? '' };
+  }
+}
+
+/**
+ * A1/A3 bash-unit coverage: the harness extracts the real functions from
+ * `proxmox/vm-boot-menu.sh` and exercises them with stubbed curl/sleep, so
+ * report dispatch, payload sanitization and the State-Pull retry budget are
+ * verified without a live Web App or root privileges.
+ */
+describe('vm-boot-menu.sh bash units (A1/A3)', () => {
+  it('skips the boot report when webapp_host is not configured', () => {
+    const { status, output } = runCase('report-no-host');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: report-no-host');
+  });
+
+  it('skips the boot report when the sync token is missing', () => {
+    const { status, output } = runCase('report-no-token');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: report-no-token');
+  });
+
+  it('posts a well-formed report with Bearer auth', () => {
+    const { status, output } = runCase('report-ok');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: report-ok');
+  });
+
+  it('sanitizes unsafe characters out of profile ids', () => {
+    const { status, output } = runCase('report-sanitize');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: report-sanitize');
+  });
+
+  it('never fails the boot flow when the report cannot be delivered', () => {
+    const { status, output } = runCase('report-curl-fail');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: report-curl-fail');
+  });
+
+  it('falls back to the local menu when the Web App is not configured', () => {
+    const { status, output } = runCase('pull-no-host');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-no-host');
+  });
+
+  it('continues with the local menu when no profile is staged', () => {
+    const { status, output } = runCase('pull-empty-body');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-empty-body');
+  });
+
+  it('retries the State-Pull up to 4 attempts before giving up (A1)', () => {
+    const { status, output } = runCase('pull-retry-exhausted');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-retry-exhausted');
+  });
+
+  it('executes and reports a remote profile, then exits (A1+A3)', () => {
+    const { status, output } = runCase('pull-remote-profile');
+    expect(status).toBe(0);
+    expect(output).toContain('EXECUTE: 3');
+    expect(output).toContain('REPORT: 3 executed remote');
+  });
+
+  it('falls back to the local menu when the Web App returns invalid JSON', () => {
+    const { status, output } = runCase('pull-invalid-json');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-invalid-json');
+  });
+
+  it('falls back to the local menu when the staged profile id is unknown', () => {
+    const { status, output } = runCase('pull-profile-unknown');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-profile-unknown');
+  });
+
+  it('reports a failed remote execution and keeps the boot flow alive', () => {
+    const { status, output } = runCase('pull-execute-fail');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-execute-fail');
+    expect(output).toContain('REPORT: 3 failed remote');
+  });
+
+  it('retries the State-Pull when the Web App answers HTTP 500', () => {
+    const { status, output } = runCase('pull-http-500-retry');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: pull-http-500-retry');
+  });
+});

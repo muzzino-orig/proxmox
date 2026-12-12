@@ -1970,6 +1970,45 @@ if [ "$SYNC_ONLY" -eq 1 ]; then
     exit $?
 fi
 
+# =========================================================
+# Boot execution report (best-effort, fire-and-forget)
+# =========================================================
+# Sends the outcome of a profile execution to the Web App
+# (POST /api/proxmox/boot-report) reusing the same sync token as Push-Sync.
+# Never blocks or fails the boot flow: short timeouts, silent skip when the
+# Web App or the token is not configured, and profile ids are sanitized to a
+# safe character set before being embedded in the JSON payload.
+invia_boot_report() {
+    local profile_id="$1" outcome="$2" source="$3" detail="${4:-}"
+
+    if [ -z "$WEBAPP_HOST" ] || [ -z "$WEBAPP_SYNC_TOKEN" ]; then
+        return 0
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+        return 0
+    fi
+
+    # Defensive sanitization: keep only [A-Za-z0-9._-] so the JSON payload can
+    # never be broken by unexpected characters coming from the config file.
+    local safe_id="${profile_id//[^a-zA-Z0-9._-]/}"
+    if [ -z "$safe_id" ]; then
+        return 0
+    fi
+
+    local payload
+    payload=$(printf '{"profileId":"%s","outcome":"%s","source":"%s","detail":"%s","reportedAt":"%s"}' \
+        "$safe_id" "$outcome" "$source" "$detail" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+
+    curl -s -m 5 --connect-timeout 2 -X POST \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer ${WEBAPP_SYNC_TOKEN}" \
+        --data-binary "$payload" \
+        "http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/boot-report" >/dev/null 2>&1 || \
+        warn "W-NET-01" "Boot report non consegnato (best-effort, profilo '$safe_id')."
+
+    return 0
+}
+
 controlla_profilo_remoto() {
     if [ -z "$WEBAPP_HOST" ]; then
         echo ">> Web App non configurata (webapp_host vuoto). Proseguo con menu locale."
@@ -1990,58 +2029,80 @@ controlla_profilo_remoto() {
         curl_args+=(-H "Authorization: Bearer ${WEBAPP_SYNC_TOKEN}")
     fi
 
-    local resp_with_code curl_rc http_code body prof
-    resp_with_code=$(curl "${curl_args[@]}" "$endpoint" 2>/dev/null)
-    curl_rc=$?
+    # Retry budget: try up to STATE_PULL_MAX_ATTEMPTS times with a 2s base delay
+    # that doubles each round (2s, 4s, 8s) capped at STATE_PULL_MAX_BACKOFF_S, so
+    # the whole State-Pull window stays under ~30s before we fall back to the menu.
+    local STATE_PULL_MAX_ATTEMPTS=4
+    local STATE_PULL_BASE_BACKOFF_S=2
+    local STATE_PULL_MAX_BACKOFF_S=8
+    local attempt=1 backoff
 
-    if [ "$curl_rc" -ne 0 ]; then
-        warn "E-NET-01" "Web App non raggiungibile (curl exit=$curl_rc). Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+    while [ "$attempt" -le "$STATE_PULL_MAX_ATTEMPTS" ]; do
+        local resp_with_code curl_rc http_code body prof
+        resp_with_code=$(curl "${curl_args[@]}" "$endpoint" 2>/dev/null)
+        curl_rc=$?
 
-    http_code="${resp_with_code##*$'\n'}"
-    body="${resp_with_code%$'\n'*}"
+        if [ "$curl_rc" -eq 0 ]; then
+            http_code="${resp_with_code##*$'\n'}"
+            body="${resp_with_code%$'\n'*}"
 
-    if [[ ! "$http_code" =~ ^2[0-9][0-9]$ ]]; then
-        warn "E-NET-01" "Web App ha risposto HTTP ${http_code}. Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+            if [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+                if [ -z "$body" ]; then
+                    echo ">> Nessun profilo remoto prenotato. Proseguo con menu locale."
+                    echo ""
+                    return 0
+                fi
 
-    if [ -z "$body" ]; then
-        echo ">> Nessun profilo remoto prenotato. Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+                if ! jq -e . <<< "$body" >/dev/null 2>&1; then
+                    warn "E-NET-02" "Risposta Web App non è JSON valido. Proseguo con menu locale."
+                    echo ""
+                    return 0
+                fi
 
-    if ! jq -e . <<< "$body" >/dev/null 2>&1; then
-        warn "E-NET-02" "Risposta Web App non è JSON valido. Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+                prof=$(jq -r 'if .profile == null then "" else (.profile | tostring) end' <<< "$body" 2>/dev/null)
+                if [ -z "$prof" ]; then
+                    echo ">> Nessun profilo remoto prenotato. Proseguo con menu locale."
+                    echo ""
+                    return 0
+                fi
 
-    prof=$(jq -r 'if .profile == null then "" else (.profile | tostring) end' <<< "$body" 2>/dev/null)
-    if [ -z "$prof" ]; then
-        echo ">> Nessun profilo remoto prenotato. Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+                if [ -z "${PROFILE_EXISTS[$prof]:-}" ]; then
+                    warn "E-NET-03" "La Web App ha richiesto il profilo '$prof', ma non esiste in $CONFIG_FILE. Proseguo con menu locale."
+                    echo ""
+                    return 0
+                fi
 
-    if [ -z "${PROFILE_EXISTS[$prof]:-}" ]; then
-        warn "E-NET-03" "La Web App ha richiesto il profilo '$prof', ma non esiste in $CONFIG_FILE. Proseguo con menu locale."
-        echo ""
-        return 0
-    fi
+                echo "=========================================================="
+                echo ">> TROVATO PROFILO PRENOTATO DA REMOTO: OPZIONE $prof"
+                echo "=========================================================="
+                sleep 1
+                if execute_profile "$prof"; then
+                    invia_boot_report "$prof" executed remote "remote state-pull profile"
+                    exit 0
+                fi
+                invia_boot_report "$prof" failed remote "remote state-pull profile"
+                warn "E-EXEC-01" "Esecuzione del profilo remoto '$prof' fallita. Proseguo con il menu locale."
+                echo ""
+                return 0
+            fi
 
-    echo "=========================================================="
-    echo ">> TROVATO PROFILO PRENOTATO DA REMOTO: OPZIONE $prof"
-    echo "=========================================================="
-    sleep 1
-    if execute_profile "$prof"; then
-        exit 0
-    fi
-    warn "E-EXEC-01" "Esecuzione del profilo remoto '$prof' fallita. Proseguo con il menu locale."
+            warn "E-NET-01" "Web App ha risposto HTTP ${http_code} (tentativo ${attempt}/${STATE_PULL_MAX_ATTEMPTS})."
+        else
+            warn "E-NET-01" "Web App non raggiungibile (curl exit=$curl_rc, tentativo ${attempt}/${STATE_PULL_MAX_ATTEMPTS})."
+        fi
+
+        if [ "$attempt" -lt "$STATE_PULL_MAX_ATTEMPTS" ]; then
+            backoff=$((STATE_PULL_BASE_BACKOFF_S * (2 ** (attempt - 1))))
+            if [ "$backoff" -gt "$STATE_PULL_MAX_BACKOFF_S" ]; then
+                backoff="$STATE_PULL_MAX_BACKOFF_S"
+            fi
+            echo ">> Nuovo tentativo tra ${backoff}s..."
+            sleep "$backoff"
+        fi
+        attempt=$((attempt + 1))
+    done
+
+    warn "E-NET-01" "Web App non raggiungibile dopo ${STATE_PULL_MAX_ATTEMPTS} tentativi. Proseguo con menu locale."
     echo ""
 }
 
@@ -2109,8 +2170,10 @@ while true; do
             choice="$DEFAULT_PROFILE"
             echo -e "\n\nTempo scaduto! Avvio opzione predefinita ($DEFAULT_PROFILE)..."
             if execute_profile "$DEFAULT_PROFILE"; then
+                invia_boot_report "$DEFAULT_PROFILE" executed default "default countdown fallback"
                 exit 0
             fi
+            invia_boot_report "$DEFAULT_PROFILE" failed default "default countdown fallback"
             warn "E-EXEC-01" "Avvio del profilo predefinito '$DEFAULT_PROFILE' fallito. Selezione manuale richiesta."
             FIRST_RUN=0
             continue

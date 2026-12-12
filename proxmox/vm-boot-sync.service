@@ -1,0 +1,11 @@
+[Unit]
+Description=Push Proxmox boot profile catalog to the Web App (vm-boot-menu.sh --sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vm-boot-menu.sh --sync
+# Best-effort by design: a failing push exits non-zero and the timer simply
+# retries on the next activation (the Push-Sync upsert is idempotent).
+User=root

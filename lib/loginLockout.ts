@@ -9,6 +9,7 @@
  */
 
 import { addAppLog } from './memoryLogger';
+import { recordActivityEvent } from './activityLog';
 
 export const MAX_FAILED_ATTEMPTS = 6;
 export const ATTEMPT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes (300,000 ms)
@@ -142,6 +143,13 @@ export function recordFailedLogin(email: string, clientIp: string = 'unknown') {
     details: `Tentativo di login fallito (${count}/${MAX_FAILED_ATTEMPTS} in 5 min) per ${email} da IP ${clientIp}`,
   });
 
+  // Durable lifecycle event (Directive 10 exception): RAM trace stays as-is.
+  void recordActivityEvent(
+    'LOGIN_FAILED',
+    `Failed login attempt for ${email} (${count}/${MAX_FAILED_ATTEMPTS} in 5 min) from IP ${clientIp}`,
+    email
+  );
+
   return getLockoutStatus(clientIp);
 }
 
@@ -160,4 +168,11 @@ export function recordSuccessfulLogin(email: string, clientIp: string = 'unknown
     details: `Accesso autorizzato per ${email} (IP: ${clientIp})`,
     triggeredBy: email,
   });
+
+  // Durable lifecycle event (Directive 10 exception): RAM trace stays as-is.
+  void recordActivityEvent(
+    'LOGIN_SUCCESS',
+    `Login succeeded for ${email} (IP: ${clientIp})`,
+    email
+  );
 }
