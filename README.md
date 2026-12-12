@@ -304,20 +304,26 @@ docker compose up -d
 
 ## Physical Host Setup (Proxmox VE)
 
-The `proxmox/install.sh` installer deploys the whole host plane idempotently. Run it as root from a checkout of this repository:
+The host plane is provisioned on the bare-metal Proxmox VE host with a single command — no `git clone` required. Each push to `main` publishes a rolling `host-plane` GitHub Release containing the tracked host-plane scripts (boot orchestrator, installer, SMT hookscript, systemd units); the gitignored production JSON is never included.
 
 ```bash
-sudo bash proxmox/install.sh --dry-run   # preview the plan without mutating anything
-sudo bash proxmox/install.sh             # install everything
+# One-shot provisioning from the latest rolling release:
+sudo mkdir -p /opt/proxmox-host
+curl -fsSL https://github.com/muzzino-orig/proxmox/releases/latest/download/proxmox-host-plane.tar.gz \
+  | sudo tar -xz -C /opt/proxmox-host
+sudo bash /opt/proxmox-host/install.sh --dry-run   # preview the plan (no mutation)
+sudo bash /opt/proxmox-host/install.sh             # install everything
 ```
 
-It deploys:
+The installer (`proxmox/install.sh`) is idempotent and deploys:
 
 - `vm-boot-menu.sh` → `/usr/local/bin/vm-boot-menu.sh`
 - `vm-boot-menu.json` → `/usr/local/bin/vm-boot-menu.json` (created from the sanitized template **only if absent**, so a real config is never overwritten on re-runs)
 - `vm-boot-menu.service`, `vm-boot-sync.service`, `vm-boot-sync.timer` → `/etc/systemd/system/`
 - `pin-smt-1to1.sh` (SMT QEMU hookscript) → the snippet storage resolved from `settings.hookscript`
 - an initial catalog Push-Sync (`vm-boot-menu.sh --sync`)
+
+To update an existing host later, re-run the same `curl | tar` against `/opt/proxmox-host` and execute `install.sh` again; the real config is preserved.
 
 Then fill in the real values in `/usr/local/bin/vm-boot-menu.json`:
 
