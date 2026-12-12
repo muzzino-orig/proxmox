@@ -91,9 +91,20 @@ export const bootProfileSnapshotSchema = z
     }
   });
 
+/**
+ * Strict Push-Sync payload contract (Directive 9). The Proxmox host must emit
+ * `schema_version: "2.1"`; the sync route rejects any other version. Kept separate
+ * from `bootProfileSnapshotSchema` so the persisted snapshot shape (and the
+ * dashboard) stays unchanged — no new DB column is required.
+ */
+export const syncPayloadSchema = bootProfileSnapshotSchema.extend({
+  schema_version: z.literal('2.1'),
+});
+
 export type BootProfileVm = z.infer<typeof bootProfileVmSchema>;
 export type BootProfileEntry = z.infer<typeof bootProfileEntrySchema>;
 export type BootProfileSnapshot = z.infer<typeof bootProfileSnapshotSchema>;
+export type SyncPayload = z.infer<typeof syncPayloadSchema>;
 
 /** Persisted catalog envelope returned to the dashboard. */
 export interface StoredBootProfileCatalog {

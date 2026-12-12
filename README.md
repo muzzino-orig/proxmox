@@ -1,6 +1,6 @@
 # Proxmox WoL & VM Orchestrator (Proxmox Control Center)
 
-[![Next.js](https://img.shields.io/badge/Next.js-15-black?style=flat-square&logo=next.js)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8?style=flat-square&logo=tailwind-css)](https://tailwindcss.com/)
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-PostgreSQL-c5f74f?style=flat-square)](https://orm.drizzle.team/)
@@ -17,7 +17,7 @@ The application is hardware-agnostic: **no CPU model, VM id, RAM size or profile
 
 - **Wake-on-LAN (WoL) Engine**: Dispatches UDP Magic Packets across subnet broadcast addresses (`ports 9 and 7`) from containerized environments (bridge mode compatible) to power on physical hardware on demand.
 - **Dual-Plane Distributed Architecture**:
-  - **Web Control Plane (always-on)**: Containerized Next.js 15 PWA + Node.js BFF running 24/7 on a low-power host (for example Unraid OS).
+  - **Web Control Plane (always-on)**: Containerized Next.js 16 PWA + Node.js BFF running 24/7 on a low-power host (for example Unraid OS).
   - **Host Hypervisor Plane (on-demand)**: JSON-driven shell orchestrator (`/usr/local/bin/vm-boot-menu.sh`) executing on the physical Proxmox VE host at early boot.
 - **Authenticated Push-Sync (host → Web App)**: The host publishes its resolved boot-profile catalog (`vm-boot-menu.sh --list-json`) to `POST /api/proxmox/boot-profiles/sync`, so the dashboard stays fully functional while the hypervisor is powered off. Pushes happen manually (`--sync`, strict) and automatically in the background at first boot (best-effort, non-blocking).
 - **Authenticated Atomic State-Pull (Web App → host)**: At early boot the host consumes a staged profile exactly once via `GET /api/proxmox/boot-profile?consume=true` (10-minute RAM-only TTL, entry deleted on read).
@@ -36,7 +36,7 @@ The application is hardware-agnostic: **no CPU model, VM id, RAM size or profile
 │                     ALWAYS-ON LOW-POWER HOST (Web Plane)                │
 │                                                                         │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
-│  │  Container: proxmox_manager (Next.js 15 PWA + Node.js BFF)        │  │
+│  │  Container: proxmox_manager (Next.js 16 PWA + Node.js BFF)        │  │
 │  │                                                                   │  │
 │  │  - Web UI / PWA (React 19, Tailwind v4, Lucide)                   │  │
 │  │  - Boot-profile catalog persisted in PostgreSQL (Drizzle)         │  │
@@ -73,7 +73,7 @@ The application is hardware-agnostic: **no CPU model, VM id, RAM size or profile
 
 | Layer | Technology | Description |
 | :--- | :--- | :--- |
-| **Framework** | [Next.js 15](https://nextjs.org/) (App Router) | React 19, TypeScript strict mode, standalone build |
+| **Framework** | [Next.js 16](https://nextjs.org/) (App Router) | React 19, TypeScript strict mode, standalone build |
 | **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) | `@tailwindcss/postcss`, `tw-animate-css`, `clsx`, `tailwind-merge` |
 | **UI Components** | React 19, [Lucide React](https://lucide.dev/), `motion` | Data-driven dashboard, dynamic modals, live telemetry |
 | **Database & ORM** | [PostgreSQL](https://www.postgresql.org/) & [Drizzle ORM](https://orm.drizzle.team/) | Native migrations, zero-touch provisioning, mock fallback |

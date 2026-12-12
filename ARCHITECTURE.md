@@ -29,7 +29,7 @@ The **Proxmox WoL & VM Orchestrator** is an enterprise-grade, distributed system
 The system operates across two distinct, loosely coupled planes:
 
 1. **Web Control Plane (always-on)**:
-   A containerized Next.js 15 App Router application hosted on an always-on, low-power server. It exposes a responsive Progressive Web Application (PWA), manages stateless JWT authentication, persists the boot-profile catalog in PostgreSQL, keeps operational traces in RAM only, provides network diagnostics, and stages volatile boot profiles.
+   A containerized Next.js 16 App Router application hosted on an always-on, low-power server. It exposes a responsive Progressive Web Application (PWA), manages stateless JWT authentication, persists the boot-profile catalog in PostgreSQL, keeps operational traces in RAM only, provides network diagnostics, and stages volatile boot profiles.
 
 2. **Host Hypervisor Plane (on-demand)**:
    A bare-metal Proxmox VE instance. At boot time the JSON-driven orchestrator `/usr/local/bin/vm-boot-menu.sh` intercepts the boot sequence on the physical TTY, pulls any staged profile, reallocates CPU/RAM/PCIe/USB resources through Proxmox `qm` commands, and starts the selected environment without manual display attachment or keyboard input.
