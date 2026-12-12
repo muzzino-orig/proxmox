@@ -133,3 +133,19 @@ export interface BootProfilesSyncResult {
   syncedAt: string;
   isSimulated: boolean;
 }
+
+/**
+ * Best-effort execution report pushed by the boot script after a profile run
+ * (`POST /api/proxmox/boot-report`, same sync-token auth as Push-Sync).
+ * Hardware-agnostic by contract (Directive 9): it carries only the profile id
+ * and the outcome, never concrete VM ids, hostnames or LAN addresses.
+ */
+export const bootReportSchema = z.object({
+  profileId: profileIdSchema,
+  outcome: z.enum(['executed', 'failed']),
+  source: z.enum(['remote', 'default', 'cli', 'manual']).optional(),
+  detail: z.string().trim().max(500).optional(),
+  reportedAt: z.string().datetime().optional(),
+});
+
+export type BootReport = z.infer<typeof bootReportSchema>;

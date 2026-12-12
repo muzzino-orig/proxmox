@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.93.0] - 2026-12-12
+
+### Added
+- **Boot execution report channel** (`POST /api/proxmox/boot-report`): the boot script notifies the Web App after each profile run (outcome, source, timestamp) reusing the same sync-token authentication as Push-Sync. Reports are persisted as durable `BOOT_REPORT` activity events; the script side is best-effort and fire-and-forget (short timeouts, sanitized JSON payload, silent skip when the Web App or token is not configured).
+- **Durable activity events** in the `activity_logs` table for the high-value lifecycle moments (Wake-on-LAN sent, boot profile staged/consumed/cleared, host shutdown requested, login success/failure, boot reports), giving the dashboard an auditable history across container restarts. Live RAM tracing is unchanged (agreed Directive 10 exception) and the simulation mock repository now records inserts as well.
+- **Reference systemd units** (`proxmox/vm-boot-sync.service` + `proxmox/vm-boot-sync.timer`): periodic catalog Push-Sync 2 minutes after boot and every 10 minutes thereafter, with deployment instructions in the README.
+- **Enriched `/api/health`**: additive fields reporting database reachability, boot-profile catalog freshness (`lastSyncAgeSeconds`, `catalogStale` beyond 24 h) and the currently staged profile, so the dual-plane contract can be monitored from a single endpoint.
+- **Vitest test suite** (`tests/`): unit and integration coverage for the boot-report contract, durable activity events (boot-profile lifecycle, auth outcomes, power actions), health enrichment and the boot-script bash units (report dispatch, payload sanitization, State-Pull retry budget). Wired into the CI workflow via `npm test`, running secretless in simulation parity.
+
+### Changed
+- **State-Pull retry resilience**: the boot script now retries the remote profile pull up to 4 times with exponential backoff (2s, 4s, 8s, capped), keeping the whole State-Pull window under ~30s before falling back to the interactive menu.
+
 ## [0.92.0] - 2026-12-12
 
 ### Added

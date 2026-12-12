@@ -14,6 +14,7 @@ Run from the repository root without requiring production secrets:
 ```bash
 npx tsc --noEmit
 npm run lint
+npm test
 ENABLE_SIMULATION=true npm run build
 ```
 

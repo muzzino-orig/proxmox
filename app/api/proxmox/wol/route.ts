@@ -4,6 +4,7 @@ import { sendWakeOnLan } from '@/lib/wol';
 import { simulateServerPowerOn } from '@/lib/proxmox';
 import { env } from '@/src/env';
 import { addAppLog } from '@/lib/memoryLogger';
+import { recordActivityEvent } from '@/lib/activityLog';
 import { getErrorMessage } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,13 @@ export async function POST() {
       details: `Magic Packet WoL inviato a ${env.PROXMOX_MAC_ADDRESS} (Broadcast: ${env.PROXMOX_WOL_BROADCAST}, IP: ${env.PROXMOX_HOST})`,
       triggeredBy: session.email,
     });
+
+    // Durable lifecycle event (Directive 10 exception): RAM trace stays as-is.
+    void recordActivityEvent(
+      'WOL_SENT',
+      `Magic Packet Wake-on-LAN sent to ${env.PROXMOX_MAC_ADDRESS}`,
+      session.email
+    );
 
     return NextResponse.json({
       success: true,

@@ -1,0 +1,14 @@
+[Unit]
+Description=Periodic boot profile Push-Sync timer (every 10 minutes)
+
+[Timer]
+# First push 2 minutes after boot, then every 10 minutes after the last run.
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=30s
+# Do not queue missed runs: OnBootSec already covers the cold-start case and
+# the Push-Sync upsert is idempotent anyway.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

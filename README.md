@@ -150,6 +150,7 @@ Dashboard actions map to two mutually exclusive branches:
 │   └── VMList.tsx                 # Guest list, status cards, workload controls
 ├── drizzle/                       # Generated SQL migrations and snapshots
 ├── lib/
+│   ├── activityLog.ts             # Durable lifecycle events into activity_logs (Directive 10 exception)
 │   ├── auth.ts                    # JWT signing, sliding session cookies, brute-force guard
 │   ├── bootProfile.ts             # Catalog persistence, volatile staging, sync-token auth
 │   ├── bootProfileTypes.ts        # Zod v2.1 snapshot contract (schema + types)
@@ -160,7 +161,9 @@ Dashboard actions map to two mutually exclusive branches:
 │   └── wol.ts                     # Multi-destination UDP Magic Packet builder & sender
 ├── proxmox/
 │   ├── vm-boot-menu.sh            # Host boot orchestrator (deploy to /usr/local/bin/)
-│   └── vm-boot-menu.json.example  # Sanitized configuration template (tracked)
+│   ├── vm-boot-menu.json.example  # Sanitized configuration template (tracked)
+│   ├── vm-boot-sync.service       # Reference systemd unit: catalog Push-Sync (deploy to /etc/systemd/system/)
+│   └── vm-boot-sync.timer         # Reference systemd timer: 2 min after boot, then every 10 min
 ├── public/
 │   └── sw.js                      # PWA Service Worker
 ├── scripts/
@@ -216,7 +219,7 @@ cp .env.example .env.local
 | `ENABLE_SIMULATION` | Run without LAN reachability or a live database | `false` | No |
 
 > [!IMPORTANT]
-> `BOOT_PROFILES_SYNC_TOKEN` authenticates **both** directions of the dual-plane contract: `POST /api/proxmox/boot-profiles/sync` (Push-Sync) and `GET /api/proxmox/boot-profile?consume=true` (atomic State-Pull). The same value must be set as `settings.webapp_sync_token` in `/usr/local/bin/vm-boot-menu.json` on the host. Requests carry it as `Authorization: Bearer <token>`.
+> `BOOT_PROFILES_SYNC_TOKEN` authenticates every host channel of the dual-plane contract: `POST /api/proxmox/boot-profiles/sync` (Push-Sync), `GET /api/proxmox/boot-profile?consume=true` (atomic State-Pull) and `POST /api/proxmox/boot-report` (boot execution report). The same value must be set as `settings.webapp_sync_token` in `/usr/local/bin/vm-boot-menu.json` on the host. Requests carry it as `Authorization: Bearer <token>`.
 
 > [!CAUTION]
 > **Zero Secrets in Git**: Never commit `.env` files, real passwords, tokens, private LAN IPs, MAC addresses or personal host paths. `.env.example` contains sanitized placeholders only.
@@ -323,7 +326,13 @@ docker compose up -d
    ```bash
    /usr/local/bin/vm-boot-menu.sh
    ```
-   At first boot the script pushes the catalog in the background (best-effort), then pulls any staged profile and applies it.
+   At first boot the script pushes the catalog in the background (best-effort), then pulls any staged profile and applies it. After each profile run it reports the outcome back to `POST /api/proxmox/boot-report` (best-effort, fire-and-forget).
+5. (Optional) Keep the catalog fresh with the reference systemd timer — Push-Sync runs 2 minutes after boot, then every 10 minutes:
+   ```bash
+   sudo cp proxmox/vm-boot-sync.service proxmox/vm-boot-sync.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now vm-boot-sync.timer
+   ```
 
 Useful orchestrator flags: `--test`, `--sync`, `--list-json`, `--dry-run <profile>`, `--profile <id>`, `--config <path>`.
 

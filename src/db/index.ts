@@ -126,19 +126,45 @@ function createMockDb() {
         return () => createChainable();
       }
       if (prop === 'insert') {
-        return () => ({
-          values: () => ({
-            // Supports the upsert chaining used by saveBootProfileSnapshot().
-            onConflictDoUpdate: () => ({
-              returning: () => Promise.resolve([{ id: 'default' }]),
-              then: (fn: (v: unknown[]) => unknown) =>
-                Promise.resolve([{ id: 'default' }]).then(fn),
-            }),
-            returning: () => Promise.resolve([{ id: 'mock-id-new' }]),
-            then: (fn: (v: unknown[]) => unknown) =>
-              Promise.resolve([{ id: 'mock-id-new' }]).then(fn),
-          }),
-        });
+        return (table?: { table?: string; _?: { name?: string } }) => {
+          // Drizzle exposes the table name through Symbol.for('drizzle:Name');
+          // the plain properties stay undefined on PgTable instances.
+          const rawSymbolName = (table as Record<string | symbol, unknown> | undefined)?.[
+            Symbol.for('drizzle:Name')
+          ];
+          const tableName =
+            typeof rawSymbolName === 'string'
+              ? rawSymbolName
+              : table?.table || table?._?.name || '';
+          return {
+            values: (row: Record<string, unknown>) => {
+              // Durable activity events (Directive 10 exception) land in the RAM mock.
+              if (tableName.includes('activity')) {
+                mockLogs.unshift({
+                  id:
+                    typeof globalThis.crypto?.randomUUID === 'function'
+                      ? globalThis.crypto.randomUUID()
+                      : `mock-log-${Date.now()}`,
+                  action: String(row.action ?? 'UNKNOWN'),
+                  details: String(row.details ?? ''),
+                  triggeredBy: String(row.triggeredBy ?? 'system'),
+                  createdAt: new Date(),
+                });
+              }
+              // Supports the upsert chaining used by saveBootProfileSnapshot().
+              return {
+                onConflictDoUpdate: () => ({
+                  returning: () => Promise.resolve([{ id: 'default' }]),
+                  then: (fn: (v: unknown[]) => unknown) =>
+                    Promise.resolve([{ id: 'default' }]).then(fn),
+                }),
+                returning: () => Promise.resolve([{ id: 'mock-id-new' }]),
+                then: (fn: (v: unknown[]) => unknown) =>
+                  Promise.resolve([{ id: 'mock-id-new' }]).then(fn),
+              };
+            },
+          };
+        };
       }
       if (prop === 'update' || prop === 'delete') {
         return () => ({
