@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "🚀 [ENTRYPOINT] Booting Proxmox Control Center Container..."
+echo "🚀 [ENTRYPOINT] Booting Proxmox VM Boot Manager Container..."
 
 # 1. Database Auto-Provisioning (Connect to 'postgres' and CREATE DATABASE if absent)
 echo "📦 [ENTRYPOINT] Step 1/4: Checking database auto-provisioning..."

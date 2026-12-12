@@ -1,22 +1,27 @@
 [Unit]
 Description=Proxmox System Boot Menu (interactive, physical console)
-# The boot menu is interactive and needs a real TTY: this unit attaches to the
-# physical console (tty1). WARNING: that conflicts with getty@tty1.service (the
-# login prompt). install.sh deploys this unit but does NOT enable it by default;
-# use `install.sh --enable-menu` (and mask getty@tty1 if you want the login back
-# after the menu exits) to opt in.
-After=local-fs.target network-online.target
-Wants=network-online.target
+# Runs on tty1 without blocking multi-user.target.
+# Conflicts + Before guarantees clean tty1 handoff in both directions.
+ConditionPathExists=/dev/tty0
+After=systemd-user-sessions.service network.target pve-cluster.service pve-storage.target pve-guests.service
+Wants=pve-cluster.service
+Conflicts=getty@tty1.service rescue.service
+Before=getty@tty1.service rescue.service
 
 [Service]
-Type=oneshot
+Type=idle
+Environment=TERM=linux
 ExecStart=/usr/local/bin/vm-boot-menu.sh
+ExecStopPost=-/bin/sh -c 'st="$(systemctl is-system-running 2>/dev/null || true)"; case "$st" in stopping|maintenance) exit 0 ;; esac; if [ -f /var/lib/vm-boot-menu/getty-tty1.state ]; then [ "$(cat /var/lib/vm-boot-menu/getty-tty1.state 2>/dev/null)" = "enabled" ] && systemctl --no-block start getty@tty1.service; elif systemctl is-enabled --quiet getty@tty1.service 2>/dev/null; then systemctl --no-block start getty@tty1.service; fi; exit 0'
 StandardInput=tty
 StandardOutput=tty
+StandardError=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
-RemainAfterExit=no
+TTYVTDisallocate=yes
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
 Restart=no
 User=root
 

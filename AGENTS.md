@@ -1,8 +1,8 @@
-# AGENTS.md — Proxmox Control Center (`proxmox_manager`)
+# AGENTS.md — Proxmox VM Boot Manager (`proxmox-vm-boot-manager`)
 
 ## 1. Repository Purpose
 
-`proxmox_manager` is a full-stack Next.js 15 PWA and Node.js Backend-for-Frontend (BFF) orchestrator for a distributed dual-plane homelab infrastructure:
+`proxmox-vm-boot-manager` is a full-stack Next.js 15 PWA and Node.js Backend-for-Frontend (BFF) orchestrator for a distributed dual-plane homelab infrastructure:
 
 - **Web Control Plane (Always-On):** Containerized Next.js 15 App Router PWA + PostgreSQL/Drizzle ORM persistence, stateless JWT auth, Wake-on-LAN dispatcher, in-memory diagnostics, and volatile boot-profile staging.
 - **Host Hypervisor Plane (On-Demand):** Bare-metal Proxmox VE host managed at early boot by a JSON-driven shell orchestrator deployed under `/usr/local/bin/vm-boot-menu.sh` and `/usr/local/bin/vm-boot-menu.json` (reference script and sanitized example template maintained in `proxmox/`).

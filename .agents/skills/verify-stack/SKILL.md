@@ -3,7 +3,7 @@ name: verify-stack
 description: Validate the proxmox Next.js + Drizzle + 2-stage standalone Docker stack (typecheck, lint, simulation production build, standalone/Dockerfile integrity, and proxmox/ reference script & JSON schema checks).
 ---
 
-# Verify Stack (`proxmox_manager`)
+# Verify Stack (`proxmox-vm-boot-manager`)
 
 Run this skill from the repository root before proposing any commit, opening a Pull Request (Gate 2), or building a production Docker image.
 

@@ -9,6 +9,7 @@ import { VMList } from '@/components/VMList';
 import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
 import type { PendingBootProfileStatus } from '@/lib/bootProfileTypes';
 import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
+import { version as APP_VERSION } from '@/package.json';
 
 // Lazy loading keeps the initial bundle lean: heavy modals are code-split (Directive 11).
 const ShutdownConfirmationModal = dynamic(
@@ -482,7 +483,7 @@ export default function HomePage() {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400 space-y-4">
         <div className="w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
-        <span className="text-sm font-mono tracking-tight">Caricamento Proxmox Control Center...</span>
+        <span className="text-sm font-mono tracking-tight">Caricamento Proxmox VM Boot Manager...</span>
       </div>
     );
   }
@@ -653,7 +654,7 @@ export default function HomePage() {
       <footer className="border-t border-slate-900 bg-slate-950 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p>
-            Proxmox Control Center • v0.90.1
+            Proxmox VM Boot Manager • v{APP_VERSION}
           </p>
           <p className="font-mono text-[11px] text-slate-600">
             {isAuthenticated && publicStatus.host ? (

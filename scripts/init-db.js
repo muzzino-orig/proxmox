@@ -2,7 +2,7 @@ const { Client } = require('pg');
 
 async function initDb() {
   const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/';
-  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_manager';
+  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_vm_boot_manager';
 
   console.log(`[INIT-DB] Checking database auto-provisioning for: "${targetDbName}"`);
 

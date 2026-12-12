@@ -1,4 +1,4 @@
-// Service Worker for Proxmox Control Center (PWA offline shell, Directive 11).
+// Service Worker for Proxmox VM Boot Manager (PWA offline shell, Directive 11).
 const CACHE_NAME = 'proxmox-pwa-v2';
 
 self.addEventListener('install', () => {

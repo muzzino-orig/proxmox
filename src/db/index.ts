@@ -54,7 +54,7 @@ function createMockDb() {
     {
       id: 'mock-log-1',
       action: 'SYSTEM_BOOT',
-      details: 'Proxmox Control Center started in preview mode',
+      details: 'Proxmox VM Boot Manager started in preview mode',
       triggeredBy: 'system',
       createdAt: new Date(Date.now() - 3600000),
     },

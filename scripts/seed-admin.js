@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 
 async function seedAdmin() {
   const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/';
-  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_manager';
+  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_vm_boot_manager';
   const email = process.env.INIT_ADMIN_EMAIL || 'admin@example.local';
   const password = process.env.INIT_ADMIN_PASSWORD || 'change-me-admin';
 

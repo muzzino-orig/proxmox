@@ -1,4 +1,4 @@
-# Proxmox WoL & VM Orchestrator (Proxmox Control Center)
+# Proxmox WoL & VM Orchestrator (Proxmox VM Boot Manager)
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
@@ -36,7 +36,7 @@ The application is hardware-agnostic: **no CPU model, VM id, RAM size or profile
 │                     ALWAYS-ON LOW-POWER HOST (Web Plane)                │
 │                                                                         │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
-│  │  Container: proxmox_manager (Next.js 16 PWA + Node.js BFF)        │  │
+│  │  Container: proxmox-vm-boot-manager (Next.js 16 PWA + Node.js BFF)        │  │
 │  │                                                                   │  │
 │  │  - Web UI / PWA (React 19, Tailwind v4, Lucide)                   │  │
 │  │  - Boot-profile catalog persisted in PostgreSQL (Drizzle)         │  │
@@ -205,7 +205,7 @@ cp .env.example .env.local
 | `NODE_ENV` | Runtime environment (`development`, `production`, `test`) | `production` | Yes |
 | `STRICT_ENV_VALIDATION` | Enforce fail-fast schema validation at boot | `true` | Recommended |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@host:5432/` | Yes |
-| `PROJECT_DB_NAME` | Database name auto-created on the host PostgreSQL | `proxmox_manager` | Yes |
+| `PROJECT_DB_NAME` | Database name auto-created on the host PostgreSQL | `proxmox_vm_boot_manager` | Yes |
 | `AUTH_SECRET` | 32+ character key for JWT signing | `<RANDOM_SECRET_KEY>` | Yes |
 | `COOKIE_SECURE` | `true` behind an HTTPS reverse proxy; `false` on HTTP LAN | `false` | Yes |
 | `INIT_ADMIN_EMAIL` | Auto-seeded admin user email | `admin@homelab.local` | Yes |
@@ -270,14 +270,14 @@ npm start
 ```yaml
 services:
   web_app:
-    container_name: proxmox_manager_web
-    image: ghcr.io/<your-org>/proxmox:latest
+    container_name: proxmox_vm_boot_manager_web
+    image: ghcr.io/<your-org>/proxmox-vm-boot-manager:latest
     ports:
       - "3008:3000"
     env_file:
       - /path/to/your/secrets.env
     environment:
-      - PROJECT_DB_NAME=proxmox_manager
+      - PROJECT_DB_NAME=proxmox_vm_boot_manager
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -296,7 +296,7 @@ docker compose up -d
 ### 4. Deployment on Unraid OS (Community Applications)
 
 1. The repository publishes `proxmox.xml` to the **root** of your Unraid templates repository.
-2. Search for **Proxmox Control Center** (`proxmox_manager`) in the Unraid Community Apps store.
+2. Search for **Proxmox VM Boot Manager** in the Unraid Community Apps store.
 3. Configure the variables (Proxmox IP, MAC address, Database URL, Auth Secret, `BOOT_PROFILES_SYNC_TOKEN`).
 4. Click **Apply**. The container boots on `3008:3000`, runs migrations, seeds the admin account and starts serving.
 
@@ -309,7 +309,7 @@ The host plane is provisioned on the bare-metal Proxmox VE host with a single co
 ```bash
 # One-shot provisioning from the latest rolling release:
 sudo mkdir -p /opt/proxmox-host
-curl -fsSL https://github.com/muzzino-orig/proxmox/releases/latest/download/proxmox-host-plane.tar.gz \
+curl -fsSL https://github.com/muzzino-orig/proxmox-vm-boot-manager/releases/latest/download/proxmox-host-plane.tar.gz \
   | sudo tar -xz -C /opt/proxmox-host
 sudo bash /opt/proxmox-host/install.sh --dry-run   # preview the plan (no mutation)
 sudo bash /opt/proxmox-host/install.sh             # install everything
