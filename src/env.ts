@@ -22,7 +22,7 @@ const envSchema = z.object({
   DATABASE_URL: isStrictProduction
     ? z.string().min(1, 'DATABASE_URL is required in production')
     : z.string().default('postgresql://postgres:postgres@localhost:5432/'),
-  PROJECT_DB_NAME: z.string().default('proxmox_manager'),
+  PROJECT_DB_NAME: z.string().default('proxmox_vm_boot_manager'),
 
   // Auth configuration
   AUTH_SECRET: isStrictProduction

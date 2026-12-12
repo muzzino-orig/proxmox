@@ -51,7 +51,7 @@ export function Header({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
-                Proxmox Control Center
+                Proxmox VM Boot Manager
               </h1>
               {isSimulated && (
                 <span className="hidden md:inline-flex items-center gap-1 text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">

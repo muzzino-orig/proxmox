@@ -11,26 +11,26 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Proxmox Control Center',
+  title: 'Proxmox VM Boot Manager',
   description: 'Pannello di controllo remoto per Proxmox VE con Wake-on-LAN, monitoraggio stato nodo e visualizzazione VM in tempo reale.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'ProxmoxCtl',
+    title: 'ProxmoxVBM',
   },
   icons: {
     icon: '/icon.svg',
     apple: '/apple-touch-icon.png',
   },
   openGraph: {
-    title: 'Proxmox Control Center',
+    title: 'Proxmox VM Boot Manager',
     description: 'Pannello di controllo remoto per Proxmox VE con Wake-on-LAN, monitoraggio stato nodo e visualizzazione VM in tempo reale.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Proxmox Control Center',
+    title: 'Proxmox VM Boot Manager',
     description: 'Pannello di controllo remoto per Proxmox VE con Wake-on-LAN, monitoraggio stato nodo e visualizzazione VM in tempo reale.',
   },
 };

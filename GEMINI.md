@@ -1,4 +1,4 @@
-# AGY Workspace Context Gateway — Proxmox Control Center (`proxmox_manager`)
+# AGY Workspace Context Gateway — Proxmox VM Boot Manager (`proxmox-vm-boot-manager`)
 
 Read and enforce all project architecture directives, dual-plane contracts, and mandatory Git gates defined in:
 - `/AGENTS.md`

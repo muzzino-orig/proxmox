@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.95.0] - 2026-12-12
+
+### Changed
+- **Project identity renamed to `proxmox-vm-boot-manager`**: the GitHub repository, npm package name, GHCR Docker image (`ghcr.io/<org>/proxmox-vm-boot-manager`), Unraid template name and product display name ("Proxmox VM Boot Manager") are unified under the new identity; the PWA `short_name` is now `ProxmoxVBM`.
+- **Database identifier renamed to `proxmox_vm_boot_manager`**: the `PROJECT_DB_NAME` default, the `init-db` / `migrate` / `seed-admin` script fallbacks and the `src/env.ts` schema default now use the new name. Existing deployments must rename the live PostgreSQL database (`ALTER DATABASE proxmox_manager RENAME TO proxmox_vm_boot_manager;`) and update `PROJECT_DB_NAME` in the runtime environment.
+- **Container name** updated to `proxmox_vm_boot_manager_web` in `docker-compose.yml` and the README deployment snippet.
+- **Host-plane installer hardened (`proxmox/install.sh`)**: added `--disable-menu` and `--clean-legacy` flags, `getty@tty1` boot-state save/restore so the login prompt returns to its exact prior state on disable/uninstall, legacy tty1 autologin and shell-hook cleanup with backup plus post-edit `bash -n` validation, robust snippet-storage resolution via `pvesm`/`storage.cfg`, and a snippets content-type check.
+- **Boot menu service unit (`proxmox/vm-boot-menu.service`)**: switched to `Type=idle`, added `ConditionPathExists=/dev/tty0`, explicit `Conflicts=`/`Before=` ordering against `getty@tty1.service` and `rescue.service`, and an `ExecStopPost` hook that restores `getty@tty1` when the boot menu exits.
+
 ## [0.94.0] - 2026-12-12
 
 ### Added

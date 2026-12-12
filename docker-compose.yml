@@ -1,13 +1,13 @@
 services:
   web_app:
-    container_name: proxmox_manager_web
-    image: ghcr.io/muzzino-orig/proxmox:latest
+    container_name: proxmox_vm_boot_manager_web
+    image: ghcr.io/muzzino-orig/proxmox-vm-boot-manager:latest
     ports:
       - "3008:3000"
     env_file:
       - /path/to/your/secrets.env
     environment:
-      - PROJECT_DB_NAME=proxmox_manager
+      - PROJECT_DB_NAME=proxmox_vm_boot_manager
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

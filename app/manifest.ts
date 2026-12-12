@@ -3,8 +3,8 @@ import type { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'Proxmox Control Center',
-    short_name: 'ProxmoxCtl',
+    name: 'Proxmox VM Boot Manager',
+    short_name: 'ProxmoxVBM',
     description: 'Pannello di controllo remoto per Proxmox VE con Wake-on-LAN e monitoraggio VM.',
     start_url: '/',
     scope: '/',

@@ -11,7 +11,7 @@ const { migrate } = require('drizzle-orm/node-postgres/migrator');
  */
 async function runMigrate() {
   const databaseUrl = process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/';
-  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_manager';
+  const targetDbName = process.env.PROJECT_DB_NAME || 'proxmox_vm_boot_manager';
 
   console.log(`[MIGRATE] Initializing native database migration for: "${targetDbName}"`);
 

@@ -1,19 +1,19 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>proxmox_manager</Name>
-  <Repository>ghcr.io/muzzino-orig/proxmox:latest</Repository>
+  <Name>Proxmox VM Boot Manager</Name>
+  <Repository>ghcr.io/muzzino-orig/proxmox-vm-boot-manager:latest</Repository>
   <Registry>https://ghcr.io/</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/muzzino-orig/proxmox</Support>
-  <Project>https://github.com/muzzino-orig/proxmox</Project>
-  <Overview>Enterprise Proxmox VE Control Center &amp; Management Dashboard with Wake-on-LAN and real-time telemetry.</Overview>
+  <Support>https://github.com/muzzino-orig/proxmox-vm-boot-manager</Support>
+  <Project>https://github.com/muzzino-orig/proxmox-vm-boot-manager</Project>
+  <Overview>Proxmox VM Boot Manager is a self-hosted control plane for Proxmox VE. It powers on the host via Wake-on-LAN, starts and stops VMs, stages data-driven boot profiles for the host boot menu, and serves a real-time dashboard with node telemetry, diagnostics and ACPI shutdown controls. The system pairs an always-on web dashboard with a JSON-driven boot orchestrator running on the physical Proxmox host.</Overview>
   <Category>Tools: System: Management:</Category>
   <WebUI>http://[IP]:[PORT:3000]</WebUI>
   <TemplateURL/>
-  <Icon>https://raw.githubusercontent.com/muzzino-orig/proxmox/main/public/icons/icon-192.png</Icon>
+  <Icon>https://raw.githubusercontent.com/muzzino-orig/proxmox-vm-boot-manager/main/public/icons/icon-192.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
@@ -23,7 +23,7 @@
   <Requires/>
   <Config Name="WebUI Port" Target="3000" Default="3008" Mode="tcp" Description="Host web port mapped to container port 3000" Type="Port" Display="always" Required="true" Mask="false">3008</Config>
   <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="postgresql://postgres:password@192.0.2.10:5432/" Mode="" Description="Base PostgreSQL connection URL pointing to the host PostgreSQL instance" Type="Variable" Display="always" Required="true" Mask="true"/>
-  <Config Name="PROJECT_DB_NAME" Target="PROJECT_DB_NAME" Default="proxmox_manager" Mode="" Description="Project-specific database name auto-provisioned at boot" Type="Variable" Display="always" Required="true" Mask="false">proxmox_manager</Config>
+  <Config Name="PROJECT_DB_NAME" Target="PROJECT_DB_NAME" Default="proxmox_vm_boot_manager" Mode="" Description="Project-specific database name auto-provisioned at boot" Type="Variable" Display="always" Required="true" Mask="false">proxmox_vm_boot_manager</Config>
   <Config Name="AUTH_SECRET" Target="AUTH_SECRET" Default="" Mode="" Description="JWT session secret key (minimum 32 characters)" Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="COOKIE_SECURE" Target="COOKIE_SECURE" Default="false" Mode="" Description="Set to true if behind HTTPS reverse proxy, false for local HTTP" Type="Variable" Display="always" Required="false" Mask="false">false</Config>
   <Config Name="INIT_ADMIN_EMAIL" Target="INIT_ADMIN_EMAIL" Default="admin@homelab.local" Mode="" Description="Initial administrator email auto-seeded into DB" Type="Variable" Display="always" Required="true" Mask="false">admin@homelab.local</Config>

@@ -7,7 +7,7 @@ export default function NotFound() {
         <h1 className="text-6xl font-extrabold text-orange-500 font-mono">404</h1>
         <h2 className="text-xl font-bold tracking-tight">Pagina Non Trovata</h2>
         <p className="text-sm text-slate-400">
-          La risorsa richiesta non è presente nel Proxmox Control Center.
+          La risorsa richiesta non è presente nel Proxmox VM Boot Manager.
         </p>
         <div className="pt-2">
           <Link

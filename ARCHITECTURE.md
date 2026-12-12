@@ -1,6 +1,6 @@
 # System Architecture & Technical Specifications
 
-> **System Blueprint**: Proxmox WoL & VM Orchestrator (`proxmox_manager`)
+> **System Blueprint**: Proxmox WoL & VM Orchestrator (`proxmox-vm-boot-manager`)
 > **Target Environment**: Proxmox VE 8+ (Bare-Metal Hypervisor) & any Docker-capable always-on host
 > **Classification**: Distributed Dual-Plane Hybrid Infrastructure
 
@@ -266,7 +266,7 @@ Next.js standalone tracing (`output: 'standalone'`) packages only files imported
 
 The GitHub Actions workflow (`.github/workflows/docker-publish.yml`) runs on every push to `main`:
 
-1. **Image build (GHCR)**: Buildx with GitHub Actions layer caching; publishes a secretless production image to `ghcr.io/<your-org>/proxmox:latest`.
+1. **Image build (GHCR)**: Buildx with GitHub Actions layer caching; publishes a secretless production image to `ghcr.io/<your-org>/proxmox-vm-boot-manager:latest`.
 2. **Cross-repository Unraid template publishing**:
    - **Root-Only Path Rule**: `proxmox.xml` is copied strictly to the root (`/`) of the target templates repository, never into a `templates/` subfolder.
    - Commits and pushes automatically using `UNRAID_TEMPLATES_PAT`.
