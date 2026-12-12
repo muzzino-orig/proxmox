@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuthSession } from '@/lib/auth';
 import { getBootProfileCatalog, getPendingBootProfile } from '@/lib/bootProfile';
+import { getLiveAgentStatus } from '@/lib/liveCommand';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,7 @@ export async function GET() {
       remainingSeconds: pending.remainingSeconds,
       ttlSeconds: pending.ttlSeconds,
     },
+    liveAgent: getLiveAgentStatus(),
     timestamp: new Date().toISOString(),
   });
 }

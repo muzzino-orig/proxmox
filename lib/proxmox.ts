@@ -9,6 +9,7 @@ import {
 } from './memoryLogger';
 import { getErrorMessage } from './utils';
 import { findProfileInCatalog, getPendingBootProfile } from './bootProfile';
+import type { BootProfileEntry } from './bootProfileTypes';
 
 // Proxmox VE Data Types
 export interface ProxmoxVM {
@@ -1258,4 +1259,207 @@ export async function shutdownAllProxmoxVMs(): Promise<{
     count: stoppedVmids.length,
     stoppedVmids,
   };
+}
+
+export type SingleVmRestAction = 'start' | 'shutdown' | 'stop' | 'reboot';
+
+const SIMULATED_RAM_POOL_BYTES = 58 * 1024 * 1024 * 1024;
+
+export function simulateApplyLiveProfile(entry: BootProfileEntry): {
+  success: boolean;
+  detail: string;
+} {
+  simulatedServerState.isPoweredOn = true;
+
+  if (entry.type === 'vm_profile') {
+    const wanted = new Set(entry.vms.map((v) => v.vmid));
+    for (const vm of simulatedVms) {
+      if (!wanted.has(vm.vmid) && vm.status === 'running') {
+        vm.status = 'stopped';
+        vm.uptime = 0;
+        vm.cpu = 0;
+        vm.mem = 0;
+      }
+    }
+
+    for (const spec of entry.vms) {
+      const memBytes = spec.ram_mib * 1024 * 1024;
+      const existing = simulatedVms.find((v) => v.vmid === spec.vmid);
+      if (existing) {
+        existing.name = spec.name || existing.name;
+        existing.status = 'running';
+        existing.cpus = spec.cores;
+        existing.maxmem = memBytes;
+        existing.mem = memBytes;
+        existing.cpu = 0.15;
+        existing.uptime = 1;
+      } else {
+        simulatedVms.push({
+          vmid: spec.vmid,
+          name: spec.name ?? `VM ${spec.vmid}`,
+          status: 'running',
+          cpu: 0.15,
+          cpus: spec.cores,
+          mem: memBytes,
+          maxmem: memBytes,
+          disk: 21474836480,
+          maxdisk: 107374182400,
+          uptime: 1,
+          type: 'qemu',
+          node: env.PROXMOX_NODE,
+        });
+      }
+    }
+
+    return {
+      success: true,
+      detail: `[Simulazione] Profilo "${entry.label}" applicato a caldo (${entry.vms.length} VM attive).`,
+    };
+  }
+
+  for (const vm of simulatedVms) {
+    if (vm.status === 'running') {
+      vm.status = 'stopped';
+      vm.uptime = 0;
+      vm.cpu = 0;
+      vm.mem = 0;
+    }
+  }
+
+  return {
+    success: true,
+    detail: `[Simulazione] Profilo "${entry.label}" (${entry.type}) applicato a caldo.`,
+  };
+}
+
+export function simulateStartSingleVm(vmid: number): {
+  success: boolean;
+  detail: string;
+} {
+  const target = simulatedVms.find((v) => v.vmid === vmid);
+  if (!target) {
+    return {
+      success: false,
+      detail: `[Simulazione] [E-PVE-01] La VM #${vmid} non esiste sul nodo simulato.`,
+    };
+  }
+
+  if (target.status === 'running') {
+    return {
+      success: true,
+      detail: `[Simulazione] VM #${vmid} (${target.name}) è già in esecuzione.`,
+    };
+  }
+
+  const runningMem = simulatedVms
+    .filter((v) => v.status === 'running')
+    .reduce((sum, v) => sum + (v.maxmem || 0), 0);
+
+  if (runningMem + (target.maxmem || 0) > SIMULATED_RAM_POOL_BYTES) {
+    return {
+      success: false,
+      detail: `[Simulazione] [E-RAM-05] HugePages libere insufficienti per avviare VM #${vmid} (${target.name}). Ferma altre VM o usa Cambio Profilo.`,
+    };
+  }
+
+  target.status = 'running';
+  target.uptime = 1;
+  target.cpu = 0.14;
+  target.mem = target.maxmem;
+
+  return {
+    success: true,
+    detail: `[Simulazione] VM #${vmid} (${target.name}) avviata con pre-check hardware superato.`,
+  };
+}
+
+export async function executeProxmoxVmAction(
+  vmid: number,
+  action: SingleVmRestAction,
+  vmType?: 'qemu' | 'lxc'
+): Promise<{ success: boolean; message: string; mode: 'rest' }> {
+  const actionLabels: Record<SingleVmRestAction, string> = {
+    start: 'Avvio',
+    shutdown: 'Arresto ACPI',
+    stop: 'Arresto forzato',
+    reboot: 'Riavvio',
+  };
+
+  if (process.env.ENABLE_SIMULATION === 'true') {
+    const target = simulatedVms.find((v) => v.vmid === vmid);
+    if (!target) {
+      throw new Error(`Macchina virtuale #${vmid} non trovata.`);
+    }
+
+    if (action === 'start') {
+      target.status = 'running';
+      target.uptime = 1;
+      target.cpu = 0.14;
+      target.mem = target.maxmem;
+    } else if (action === 'shutdown' || action === 'stop') {
+      target.status = 'stopped';
+      target.uptime = 0;
+      target.cpu = 0;
+      target.mem = 0;
+    } else if (action === 'reboot') {
+      target.status = 'running';
+      target.uptime = 1;
+      target.cpu = 0.16;
+      target.mem = target.maxmem;
+    }
+
+    const msg = `[Simulazione] ${actionLabels[action]} inviato a #${vmid} (${target.name}).`;
+    addProxmoxLog({
+      category: 'VMS',
+      level: 'success',
+      action: `VM_${action.toUpperCase()}_SIMULATED`,
+      details: msg,
+    });
+    return { success: true, message: msg, mode: 'rest' };
+  }
+
+  let resolvedNode = discoveredNodeName || env.PROXMOX_NODE;
+  let resolvedType: 'qemu' | 'lxc' = vmType ?? 'qemu';
+  let resolvedName = `#${vmid}`;
+
+  const vmList = await getProxmoxVMs();
+  const matched = vmList.vms.find((v) => v.vmid === vmid);
+  if (matched) {
+    resolvedNode = matched.node || resolvedNode;
+    resolvedType = matched.type || resolvedType;
+    resolvedName = `${matched.name} (#${vmid})`;
+  } else if (!vmType) {
+    throw new Error(`Risorsa virtuale #${vmid} non trovata sul nodo Proxmox.`);
+  }
+
+  const auth = await getProxmoxAuthHeaders('POST');
+  const endpoint = `/nodes/${resolvedNode}/${resolvedType}/${vmid}/status/${action}`;
+
+  const res = await proxmoxFetch(endpoint, {
+    method: 'POST',
+    headers: auth.headers,
+    timeoutMs: 8000,
+    logCategory: 'VMS',
+  });
+
+  if (res.status !== 200) {
+    throw new Error(
+      pveErrorMessage(
+        res.data,
+        `${actionLabels[action]} rifiutato da Proxmox per ${resolvedName} (HTTP ${res.status}).`
+      )
+    );
+  }
+
+  const message = `${actionLabels[action]} inviato con successo a ${resolvedName}.`;
+  addProxmoxLog({
+    category: 'VMS',
+    level: 'success',
+    action: `VM_${action.toUpperCase()}_ACCEPTED`,
+    endpoint: `/api2/json${endpoint}`,
+    details: message,
+    httpStatus: 200,
+  });
+
+  return { success: true, message, mode: 'rest' };
 }

@@ -143,9 +143,47 @@ export interface BootProfilesSyncResult {
 export const bootReportSchema = z.object({
   profileId: profileIdSchema,
   outcome: z.enum(['executed', 'failed']),
-  source: z.enum(['remote', 'default', 'cli', 'manual']).optional(),
+  source: z.enum(['remote', 'default', 'cli', 'manual', 'live']).optional(),
   detail: z.string().trim().max(500).optional(),
   reportedAt: z.string().datetime().optional(),
 });
 
 export type BootReport = z.infer<typeof bootReportSchema>;
+
+export type LiveCommandKind = 'apply_profile' | 'start_vm';
+export type LiveCommandLifecycle = 'queued' | 'running' | 'succeeded' | 'failed';
+
+export interface LiveCommandStatus {
+  id: string;
+  kind: LiveCommandKind;
+  status: LiveCommandLifecycle;
+  profileId?: string;
+  profileName?: string;
+  vmid?: number;
+  vmName?: string;
+  triggeredBy: string;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  detail: string | null;
+}
+
+export interface LiveAgentStatus {
+  agentOnline: boolean;
+  lastHeartbeatAt: string | null;
+  currentCommand: LiveCommandStatus | null;
+  isSimulated: boolean;
+}
+
+export const liveCommandReportSchema = z.object({
+  commandId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(/^[A-Za-z0-9._-]+$/, 'commandId contains invalid characters'),
+  outcome: z.enum(['succeeded', 'failed']),
+  detail: z.string().trim().max(500).optional(),
+});
+
+export type LiveCommandReport = z.infer<typeof liveCommandReportSchema>;

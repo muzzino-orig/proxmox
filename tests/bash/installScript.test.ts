@@ -224,4 +224,16 @@ describe('install.sh argument parsing', () => {
     expect(status).toBe(1);
     expect(output).toContain('ERRORE');
   });
+
+  it('--disable-agent disables vm-boot-agent.service while keeping sync timer active', () => {
+    const { status, output } = runCase('units-disable-agent');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: units-disable-agent');
+  });
+
+  it('rejects --uninstall combined with --disable-agent', () => {
+    const { status, output } = runScript(['--uninstall', '--disable-agent']);
+    expect(status).toBe(1);
+    expect(output).toContain('Opzioni incompatibili');
+  });
 });

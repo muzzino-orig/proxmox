@@ -18,6 +18,7 @@ import {
   simulateServerPowerOn,
   addProxmoxLog,
 } from '@/lib/proxmox';
+import { enqueueLiveCommand, getLiveAgentStatus } from '@/lib/liveCommand';
 
 export const dynamic = 'force-dynamic';
 
@@ -109,7 +110,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Corpo della richiesta non valido.' }, { status: 400 });
     }
 
-    const { profile, applyNow = false } = body as { profile?: unknown; applyNow?: boolean };
+    const {
+      profile,
+      applyNow = false,
+      executionMode,
+    } = body as {
+      profile?: unknown;
+      applyNow?: boolean;
+      executionMode?: 'live' | 'reboot' | 'wol';
+    };
 
     const parsedId = profileIdSchema.safeParse(profile);
     if (!parsedId.success) {
@@ -133,7 +142,7 @@ export async function POST(req: NextRequest) {
     const profileLabel = entry.label;
 
     // ---------------------------------------------------------------- Branch 1
-    if (applyNow) {
+    if (applyNow || executionMode === 'live' || executionMode === 'reboot') {
       if (entry.type === 'shutdown_all') {
         const result = await shutdownAllProxmoxVMs();
         addProxmoxLog({
@@ -148,11 +157,58 @@ export async function POST(req: NextRequest) {
           profile: profileId,
           profileName: profileLabel,
           staged: false,
+          liveQueued: false,
           rebootRequested: false,
           wolSent: false,
           stoppedVmids: result.stoppedVmids,
           message: result.message,
         });
+      }
+
+      if (executionMode === 'live') {
+        const agentStatus = getLiveAgentStatus();
+        if (!agentStatus.agentOnline) {
+          return NextResponse.json(
+            {
+              error:
+                'Il servizio Live Agent (vm-boot-agent.service) non risulta online sul nodo Proxmox. Puoi applicare il profilo selezionando il riavvio del nodo.',
+            },
+            { status: 503 }
+          );
+        }
+
+        try {
+          const command = enqueueLiveCommand(
+            {
+              kind: 'apply_profile',
+              profileId,
+              profileName: profileLabel,
+              entry,
+            },
+            session.email
+          );
+
+          return NextResponse.json({
+            success: true,
+            profile: profileId,
+            profileName: profileLabel,
+            staged: false,
+            liveQueued: true,
+            command,
+            rebootRequested: false,
+            wolSent: false,
+            catalogSource: catalog.isSimulated ? 'simulated' : 'database',
+            message:
+              command.status === 'succeeded'
+                ? (command.detail ?? `Profilo "${profileLabel}" applicato a caldo senza riavvio.`)
+                : `Applicazione a caldo del profilo "${profileLabel}" inviata al Live Agent sull'host (nessun riavvio del nodo).`,
+          });
+        } catch (err: unknown) {
+          return NextResponse.json(
+            { error: getErrorMessage(err, 'Impossibile avviare il cambio profilo a caldo.') },
+            { status: 409 }
+          );
+        }
       }
 
       const staged = setPendingBootProfile(profileId, session.email, profileLabel);

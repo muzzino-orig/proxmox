@@ -6,8 +6,17 @@ import { Header } from '@/components/Header';
 import { ServerStatusBar } from '@/components/ServerStatusBar';
 import { LoginCard } from '@/components/LoginCard';
 import { VMList } from '@/components/VMList';
-import type { ProxmoxVM, ProxmoxNodeStatus, ProxmoxPublicStatus } from '@/lib/proxmox';
-import type { PendingBootProfileStatus } from '@/lib/bootProfileTypes';
+import type {
+  ProxmoxVM,
+  ProxmoxNodeStatus,
+  ProxmoxPublicStatus,
+  SingleVmRestAction,
+} from '@/lib/proxmox';
+import type {
+  LiveAgentStatus,
+  LiveCommandStatus,
+  PendingBootProfileStatus,
+} from '@/lib/bootProfileTypes';
 import { AUTO_CREDENTIALS_STORAGE_KEY, getErrorMessage } from '@/lib/utils';
 import { version as APP_VERSION } from '@/package.json';
 
@@ -71,9 +80,12 @@ export default function HomePage() {
   const [secondsUntilNextPoll, setSecondsUntilNextPoll] = useState<number>(POLL_INTERVAL_SECONDS);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  // Boot profile state
+  // Boot profile & Live Agent state
   const [isBootProfileModalOpen, setIsBootProfileModalOpen] = useState<boolean>(false);
   const [pendingProfile, setPendingProfile] = useState<PendingBootProfileStatus | null>(null);
+  const [liveAgentOnline, setLiveAgentOnline] = useState<boolean>(false);
+  const [liveCommand, setLiveCommand] = useState<LiveCommandStatus | null>(null);
+  const lastCompletedCmdRef = useRef<string | null>(null);
 
   // Modals & Action progress
   const [isShutdownModalOpen, setIsShutdownModalOpen] = useState<boolean>(false);
@@ -176,7 +188,7 @@ export default function HomePage() {
     }
   }, [isAuthenticated, publicStatus.node]);
 
-  // 4. Read the staged boot profile (RAM-only reservation with a 10-minute TTL)
+  // 4. Read the staged boot profile + Live Agent heartbeat/command status
   const fetchPendingProfile = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
@@ -184,13 +196,48 @@ export default function HomePage() {
       if (!res.ok) return;
       const data: unknown = await res.json();
       if (typeof data === 'object' && data !== null) {
-        const pending = (data as { pending?: PendingBootProfileStatus }).pending ?? null;
-        setPendingProfile(pending);
+        const typed = data as {
+          pending?: PendingBootProfileStatus;
+          liveAgent?: LiveAgentStatus;
+        };
+        setPendingProfile(typed.pending ?? null);
+        if (typed.liveAgent) {
+          setLiveAgentOnline(Boolean(typed.liveAgent.agentOnline));
+          setLiveCommand(typed.liveAgent.currentCommand ?? null);
+        }
       }
     } catch {
       // Non-fatal: the reservation banner simply stays hidden.
     }
   }, [isAuthenticated]);
+
+  // Fast 1.5s poll while a live host command is queued or running, triggering an
+  // automatic VM refresh once execution finishes.
+  useEffect(() => {
+    if (!isAuthenticated || !liveCommand) return;
+    if (liveCommand.status === 'succeeded' || liveCommand.status === 'failed') {
+      if (lastCompletedCmdRef.current !== liveCommand.id) {
+        lastCompletedCmdRef.current = liveCommand.id;
+        void fetchWorkloads();
+      }
+      return;
+    }
+
+    const fastTimer = setInterval(() => {
+      void fetch('/api/proxmox/live-command', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((payload: unknown) => {
+          if (typeof payload === 'object' && payload !== null) {
+            const st = payload as LiveAgentStatus;
+            setLiveAgentOnline(Boolean(st.agentOnline));
+            setLiveCommand(st.currentCommand ?? null);
+          }
+        })
+        .catch(() => null);
+    }, 1500);
+
+    return () => clearInterval(fastTimer);
+  }, [isAuthenticated, liveCommand, fetchWorkloads]);
 
   // Local 1-second countdown so the TTL badge stays live between polls.
   useEffect(() => {
@@ -336,24 +383,41 @@ export default function HomePage() {
     }
   };
 
-  // Live profile switching on an online node: stage the selection and reboot the host
-  // (Stage + Host Reboot). `shutdown_all` profiles bypass staging entirely.
-  const handleApplyProfileOnline = async (profileId: string, profileType: string) => {
+  // Live profile switching on an online node:
+  //  - `shutdown_all` executes direct REST guest shutdown without staging/reboot.
+  //  - When `options.useLiveAgent` is true, dispatches hot-switch via `vm-boot-agent.service`
+  //    without rebooting the physical Proxmox server.
+  //  - Otherwise stages the selection and reboots the host (Stage + Host Reboot).
+  const handleApplyProfileOnline = async (
+    profileId: string,
+    profileType: string,
+    options?: { forceReboot?: boolean; useLiveAgent?: boolean }
+  ) => {
+    const useLive = Boolean(options?.useLiveAgent && !options?.forceReboot);
     try {
       const res = await fetch('/api/proxmox/boot-profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile: profileId, applyNow: true }),
+        body: JSON.stringify({
+          profile: profileId,
+          applyNow: true,
+          executionMode: useLive ? 'live' : 'reboot',
+        }),
       });
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
 
       if (res.ok && data?.success !== false) {
+        if (data?.command) {
+          setLiveCommand(data.command as LiveCommandStatus);
+        }
         showNotification(
           'success',
           data?.message ||
             (profileType === 'shutdown_all'
               ? 'Tutte le VM attive sono state arrestate senza riavviare il nodo.'
+              : useLive
+              ? `Applicazione a caldo del profilo [${profileId}] avviata sull'host Proxmox.`
               : `Profilo [${profileId}] prenotato: il nodo verrà riavviato per applicarlo al boot.`)
         );
         void fetchPendingProfile();
@@ -367,6 +431,55 @@ export default function HomePage() {
       const errorMsg = getErrorMessage(err);
       showNotification('error', `Errore applicazione profilo: ${errorMsg}`);
       throw new Error(errorMsg);
+    }
+  };
+
+  // Cancel a queued live command or dismiss a completed live command banner
+  const handleDismissLiveCommand = async () => {
+    try {
+      const res = await fetch('/api/proxmox/live-command', { method: 'DELETE' });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        setLiveCommand(null);
+      } else {
+        showNotification('error', data?.error || `Impossibile chiudere lo stato live (HTTP ${res.status})`);
+      }
+    } catch (err: unknown) {
+      showNotification('error', `Errore comando live: ${getErrorMessage(err)}`);
+    }
+  };
+
+  // Dynamic single-VM action (Start via pre-check Agent for QEMU / REST for LXC; Shutdown/Stop/Reboot via REST)
+  const handleVmAction = async (vm: ProxmoxVM, action: SingleVmRestAction) => {
+    try {
+      const res = await fetch(`/api/proxmox/vms/${vm.vmid}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          type: vm.type,
+          name: vm.name,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.success !== false) {
+        if (data?.command) {
+          setLiveCommand(data.command as LiveCommandStatus);
+        }
+        showNotification('success', data?.message || `Azione inviata a #${vm.vmid} (${vm.name}).`);
+        performRefresh();
+      } else {
+        if (data?.command) {
+          setLiveCommand(data.command as LiveCommandStatus);
+        }
+        showNotification('error', data?.error || `Azione fallita su #${vm.vmid} (HTTP ${res.status})`);
+      }
+    } catch (err: unknown) {
+      showNotification('error', `Errore su VM #${vm.vmid}: ${getErrorMessage(err)}`);
     }
   };
 
@@ -551,6 +664,9 @@ export default function HomePage() {
           onOpenDiagnostics={() => openDiagnosticsWithTab('test')}
           pendingProfile={pendingProfile}
           onCancelPendingProfile={handleCancelPendingProfile}
+          liveAgentOnline={liveAgentOnline}
+          liveCommand={liveCommand}
+          onDismissLiveCommand={handleDismissLiveCommand}
         />
 
         {/* View Switching: Login Screen VS Authenticated Dashboard */}
@@ -588,16 +704,18 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* List of Virtual Machines (Read-Only) */}
+            {/* List of Virtual Machines & Dynamic Controls */}
             <VMList
               vms={vms}
               isLoading={isLoadingVms}
               serverOnline={publicStatus.online}
+              liveAgentOnline={liveAgentOnline}
               errorMessage={vmError}
               onRefresh={performRefresh}
               onOpenDiagnostics={() => openDiagnosticsWithTab('logs')}
               onOpenStartVmsModal={() => setIsBootProfileModalOpen(true)}
               onOpenShutdownAllVmsModal={() => setIsShutdownAllVmsModalOpen(true)}
+              onVmAction={handleVmAction}
             />
           </div>
         )}
@@ -644,6 +762,7 @@ export default function HomePage() {
         onColdStartWol={handleColdStartWol}
         onCancelPending={handleCancelPendingProfile}
         pendingProfile={pendingProfile}
+        liveAgentOnline={liveAgentOnline}
         macAddress={macAddress}
         isServerOnline={publicStatus.online}
         runningVmsCount={runningVmsCount}

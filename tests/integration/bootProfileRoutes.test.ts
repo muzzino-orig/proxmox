@@ -33,6 +33,8 @@ vi.mock('@/lib/proxmox', () => ({
   },
   shutdownAllProxmoxVMs: async () => ({ stoppedVmids: [100, 105], message: 'all VMs stopped' }),
   simulateServerPowerOn: () => {},
+  simulateApplyLiveProfile: () => ({ success: true, detail: 'simulated apply' }),
+  simulateStartSingleVm: () => ({ success: true, detail: 'simulated start' }),
   addProxmoxLog: (log: unknown) => log,
 }));
 

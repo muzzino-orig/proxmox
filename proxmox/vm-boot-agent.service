@@ -1,0 +1,14 @@
+[Unit]
+Description=Proxmox VM Boot Manager Live Orchestration Agent (outbound long-poll)
+After=network-online.target pve-cluster.service pve-storage.target
+Wants=network-online.target pve-cluster.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/vm-boot-menu.sh --daemon
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

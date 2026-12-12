@@ -12,9 +12,12 @@ import {
   Wrench,
   Zap,
   Square,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import { formatUptime } from '@/lib/formatters';
-import type { PendingBootProfileStatus } from '@/lib/bootProfileTypes';
+import type { LiveCommandStatus, PendingBootProfileStatus } from '@/lib/bootProfileTypes';
 
 /** Renders a TTL in `mm:ss` form for the staged reservation banner. */
 function formatRemaining(seconds: number): string {
@@ -48,6 +51,9 @@ interface ServerStatusBarProps {
   onOpenDiagnostics?: () => void;
   pendingProfile?: PendingBootProfileStatus | null;
   onCancelPendingProfile?: () => Promise<void>;
+  liveAgentOnline?: boolean;
+  liveCommand?: LiveCommandStatus | null;
+  onDismissLiveCommand?: () => Promise<void>;
 }
 
 export function ServerStatusBar({
@@ -74,9 +80,13 @@ export function ServerStatusBar({
   onOpenDiagnostics,
   pendingProfile,
   onCancelPendingProfile,
+  liveAgentOnline = false,
+  liveCommand,
+  onDismissLiveCommand,
 }: ServerStatusBarProps) {
   const allVmsStopped = online && totalVmsCount > 0 && runningVmsCount === 0;
   const hasPendingProfile = isAuthenticated && Boolean(pendingProfile?.active && pendingProfile.profile);
+  const hasLiveCommand = isAuthenticated && Boolean(liveCommand);
 
   // Unauthenticated view: minimal presence, strictly displaying only server on/off state
   if (!isAuthenticated) {
@@ -343,6 +353,52 @@ export function ServerStatusBar({
           </div>
         </div>
 
+        {/* Live Agent Command Execution / Outcome Banner */}
+        {hasLiveCommand && liveCommand && (
+          <div
+            className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
+              liveCommand.status === 'failed'
+                ? 'border-rose-500/40 bg-rose-950/35 text-rose-200'
+                : liveCommand.status === 'succeeded'
+                ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                : 'border-cyan-500/40 bg-cyan-950/30 text-cyan-100'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-xs">
+              {liveCommand.status === 'queued' || liveCommand.status === 'running' ? (
+                <Loader2 className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />
+              ) : liveCommand.status === 'succeeded' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span>
+                <strong className="mr-1.5">
+                  {liveCommand.status === 'queued'
+                    ? 'Comando Live in coda:'
+                    : liveCommand.status === 'running'
+                    ? 'Esecuzione Live sull’host:'
+                    : liveCommand.status === 'succeeded'
+                    ? 'Operazione Live completata:'
+                    : 'Operazione Live bloccata:'}
+                </strong>
+                {liveCommand.detail ||
+                  (liveCommand.kind === 'apply_profile'
+                    ? `Profilo "${liveCommand.profileName ?? liveCommand.profileId}"`
+                    : `VM #${liveCommand.vmid}`)}
+              </span>
+            </div>
+            {onDismissLiveCommand && liveCommand.status !== 'running' && (
+              <button
+                onClick={() => void onDismissLiveCommand()}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition"
+              >
+                {liveCommand.status === 'queued' ? 'Annulla comando' : 'Chiudi'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Staged boot profile reservation banner (RAM-only, 10-minute TTL) */}
         {hasPendingProfile && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/40 bg-orange-950/30 px-3.5 py-2.5">
@@ -385,8 +441,14 @@ export function ServerStatusBar({
           </div>
 
           <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800">
-            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">Docker Network</span>
-            <span className="font-mono text-emerald-400 font-medium">bridge (Direct WoL)</span>
+            <span className="text-[10px] uppercase font-mono text-slate-500 block mb-0.5">Live Host Agent</span>
+            <span
+              className={`font-mono font-medium ${
+                online && liveAgentOnline ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            >
+              {online ? (liveAgentOnline ? 'Online (Hot-Switch)' : 'Non attivo') : 'In attesa boot'}
+            </span>
           </div>
         </div>
       </div>

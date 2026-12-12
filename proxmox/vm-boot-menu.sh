@@ -13,8 +13,11 @@ DRY_RUN=0
 VALIDATE_ONLY=0
 LIST_JSON=0
 SYNC_ONLY=0
+DAEMON_MODE=0
 CLI_PROFILE=""
+START_SINGLE_VM=""
 FIRST_RUN=1
+SELF_SCRIPT="${BASH_SOURCE[0]}"
 
 # Always restore the cursor on exit; clean signal handling
 trap 'tput cnorm 2>/dev/null || true' EXIT
@@ -39,6 +42,8 @@ Uso: $(basename "$0") [opzioni]
   --test, --validate  Verifica sintassi JSON, parametri, RAM/CPU, SMT ed esistenza VM
   --dry-run <id>      Simula il profilo <id> mostrando i comandi senza eseguirli
   --profile <id>      Esegue direttamente il profilo <id> senza menu interattivo
+  --start-vm <vmid>   Avvia una singola VM QEMU previa verifica non distruttiva dei conflitti hardware
+  --daemon            Avvia il demone in background (Long-Polling outbound) per i comandi live Web App
   --list-json         Esporta i profili risolti (RAM GiB/MiB e affinity) in JSON
   --sync              Pubblica in modo sincrono i profili risolti alla Web App ed esce
   -h, --help          Mostra questo aiuto
@@ -79,6 +84,18 @@ while [ $# -gt 0 ]; do
             fi
             CLI_PROFILE="$2"
             shift 2
+            ;;
+        --start-vm)
+            if [ $# -lt 2 ] || [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
+                err "E-CLI-01" "VMID numerico valido mancante dopo --start-vm."
+                exit 1
+            fi
+            START_SINGLE_VM="$2"
+            shift 2
+            ;;
+        --daemon)
+            DAEMON_MODE=1
+            shift
             ;;
         --list-json)
             LIST_JSON=1
@@ -877,6 +894,7 @@ P_BTS=()
 P_VGAS=()
 P_TOTAL_GIB=0
 P_USES_BT=0
+P_USES_GPU=0
 
 set_resolve_err() {
     RESOLVE_ERR_CODE="$1"
@@ -900,6 +918,7 @@ resolve_vm_profile() {
     P_VGAS=()
     P_TOTAL_GIB=0
     P_USES_BT=0
+    P_USES_GPU=0
 
     local vms_st="${PROFILE_VMS_STATUS[$pid]:-MISSING}"
     if [ "$vms_st" != "OK" ]; then
@@ -1065,6 +1084,7 @@ resolve_vm_profile() {
 
     local vm_count=${#P_VMIDS[@]}
     [ "$bt_count" -gt 0 ] && P_USES_BT=1
+    [ "$gpu_count" -gt 0 ] && P_USES_GPU=1
 
     # --- Exclusive hardware checks ---
     if [ "$gpu_count" -gt 1 ]; then
@@ -1426,33 +1446,73 @@ rimuovi_hardware() {
     return 0
 }
 
+ferma_gui_host() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if systemctl is-active --quiet lightdm 2>/dev/null; then
+            echo "[DRY-RUN] systemctl stop lightdm"
+        fi
+        return 0
+    fi
+    if systemctl is-active --quiet lightdm 2>/dev/null; then
+        echo ">> Arresto GUI Linux sull'host (lightdm)..."
+        if ! systemctl stop lightdm; then
+            err "E-PVE-06" "Impossibile arrestare lightdm.service sull'host."
+            return 1
+        fi
+        if [ "$VFIO_SETTLE_SEC" -gt 0 ]; then
+            sleep "$VFIO_SETTLE_SEC"
+        fi
+    fi
+    return 0
+}
+
+disattiva_bt_host() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] bluetoothctl power off && systemctl stop bluetooth.service && modprobe -r btusb"
+        return 0
+    fi
+
+    echo ">> Rilascio Bluetooth (${BT_USB_ID}) dall'host Proxmox..."
+    if command -v bluetoothctl >/dev/null 2>&1; then
+        bluetoothctl power off >/dev/null 2>&1 || true
+    fi
+    if systemctl is-active --quiet bluetooth.service 2>/dev/null; then
+        systemctl stop bluetooth.service || true
+    fi
+    modprobe -r btusb 2>/dev/null || true
+
+    local usb_dir dev_name iface
+    if usb_dir=$(find_usb_sysfs_dir); then
+        if [ "$(get_usb_bound_driver "$usb_dir")" = "btusb" ]; then
+            dev_name="$(basename "$usb_dir")"
+            for iface in "${usb_dir}/${dev_name}:"*; do
+                [ -e "$iface" ] || continue
+                if [ -w /sys/bus/usb/drivers/btusb/unbind ]; then
+                    printf '%s' "$(basename "$iface")" > /sys/bus/usb/drivers/btusb/unbind 2>/dev/null || true
+                fi
+            done
+            sleep 0.5
+        fi
+    fi
+
+    if is_bt_in_use_by_host; then
+        err "E-HW-06" "Bluetooth (${BT_USB_ID}) ancora occupato sull'host (${BT_HOST_REASON}) dopo il tentativo di rilascio."
+        return 1
+    fi
+    return 0
+}
+
 avvia_profilo_vm() {
     local pid="$1"
     local label="${PROFILE_LABEL[$pid]}"
 
-    # 1. Pre-flight validation BEFORE shutting down any VM
+    # 1. Pre-flight validation BEFORE shutting down any VM or host service
     if ! resolve_vm_profile "$pid"; then
         err "$RESOLVE_ERR_CODE" "$RESOLVE_ERR_MSG"
         return 1
     fi
 
     require_proxmox_runtime || return 1
-
-    # 1b. Bluetooth guard: if the profile needs BT, block when already in use on the Proxmox host
-    if [ "$P_USES_BT" -eq 1 ]; then
-        if [ "$DRY_RUN" -eq 1 ]; then
-            if is_bt_in_use_by_host; then
-                echo "[DRY-RUN] [E-HW-06] Bluetooth attivo sull'host (${BT_HOST_REASON}): in esecuzione reale questo profilo verrebbe BLOCCATO."
-            else
-                echo "[DRY-RUN] Controllo guardia Bluetooth host (${BT_USB_ID}): libero."
-            fi
-        else
-            if is_bt_in_use_by_host; then
-                err "E-HW-06" "Bluetooth (${BT_USB_ID}) attualmente occupato sull'host Proxmox (${BT_HOST_REASON}). Chiudi GUI/Bluetooth sull'host prima di avviare il profilo '$pid' ($label)."
-                return 1
-            fi
-        fi
-    fi
 
     local i vmid vm_count=${#P_VMIDS[@]}
     if [ "$DRY_RUN" -eq 0 ]; then
@@ -1463,6 +1523,18 @@ avvia_profilo_vm() {
                 return 1
             fi
         done
+    fi
+
+    # 1b. Live teardown of conflicting host GUI / host Bluetooth when required
+    if [ "$P_USES_GPU" -eq 1 ]; then
+        ferma_gui_host || return 1
+    fi
+    if [ "$P_USES_BT" -eq 1 ]; then
+        if is_bt_in_use_by_host; then
+            disattiva_bt_host || return 1
+        elif [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN] Controllo guardia Bluetooth host (${BT_USB_ID}): libero."
+        fi
     fi
 
     # 2. Shut down currently active VMs
@@ -1631,6 +1703,9 @@ avvia_gui_host() {
         return 1
     fi
 
+    # Shut down running VMs first so VFIO GPU and USB Bluetooth are cleanly released
+    assicura_vm_spente || return 1
+
     if [ "$need_bt" = "true" ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
             if find_running_vm_using_bt; then
@@ -1656,6 +1731,113 @@ avvia_gui_host() {
     return 0
 }
 
+avvia_singola_vm() {
+    local target_vmid="$1"
+    require_proxmox_runtime || return 1
+
+    local st_out cur_st
+    if ! st_out="$(qm status "$target_vmid" 2>/dev/null)"; then
+        err "E-PVE-01" "La VM $target_vmid non esiste su questo nodo."
+        return 1
+    fi
+    cur_st="$(awk '{print $2}' <<< "$st_out")"
+    if [ "$cur_st" = "running" ]; then
+        echo ">> VM $target_vmid è già in esecuzione."
+        return 0
+    fi
+
+    local cfg
+    cfg="$(qm config "$target_vmid" 2>/dev/null || true)"
+
+    local running_vms other_vmid other_cfg
+    running_vms="$(qm list 2>/dev/null | awk '$3 == "running" {print $1}')"
+
+    # 1. Non-destructive PCIe / GPU passthrough conflict check
+    if grep -qE '^hostpci[0-9]+:' <<< "$cfg"; then
+        if systemctl is-active --quiet lightdm 2>/dev/null; then
+            err "E-HW-09" "Conflitto GPU: la GUI desktop (lightdm) è attiva sull'host. Usa Cambio Profilo per riallocare la GPU a VM $target_vmid."
+            return 1
+        fi
+        for other_vmid in $running_vms; do
+            [ "$other_vmid" = "$target_vmid" ] && continue
+            other_cfg="$(qm config "$other_vmid" 2>/dev/null || true)"
+            if grep -qE '^hostpci[0-9]+:' <<< "$other_cfg"; then
+                err "E-HW-09" "Conflitto PCIe/GPU: la VM attiva $other_vmid occupa già un dispositivo passthrough hostpci. Usa Cambio Profilo per riallocare l'hardware."
+                return 1
+            fi
+        done
+    fi
+
+    # 2. Non-destructive USB Bluetooth exclusivity check
+    if [ -n "$BT_USB_ID" ]; then
+        local uses_bt=0
+        if awk -v ucfg="$USB_BT_CONFIG" -v usbid="$BT_USB_ID" '
+            BEGIN { low_id = tolower(usbid); found = 0 }
+            /^usb[0-9]+:/ {
+                if ((ucfg != "" && index($0, ucfg) > 0) || index(tolower($0), "host=" low_id) > 0) {
+                    found = 1; exit 0
+                }
+            }
+            END { exit (found ? 0 : 1) }
+        ' <<< "$cfg"; then
+            uses_bt=1
+        fi
+        if [ "$uses_bt" -eq 1 ]; then
+            if is_bt_in_use_by_host; then
+                err "E-HW-06" "Conflitto Bluetooth (${BT_USB_ID}): dispositivo attivo sull'host (${BT_HOST_REASON}). Usa Cambio Profilo per trasferirlo a VM $target_vmid."
+                return 1
+            fi
+            if find_running_vm_using_bt; then
+                err "E-HW-05" "Conflitto Bluetooth (${BT_USB_ID}): già in uso dalla VM attiva ${BT_BUSY_VMID} (${BT_BUSY_VMNAME}). Usa Cambio Profilo."
+                return 1
+            fi
+        fi
+    fi
+
+    # 3. Non-destructive Free HugePages check
+    local vm_mem_mib req_gib free_hp_gib
+    vm_mem_mib="$(awk '/^memory:[[:space:]]*[0-9]+/ {print $2; exit}' <<< "$cfg")"
+    if [ "$DRY_RUN" -eq 0 ] && [[ "$RAM_POOL_SOURCE" == HugePages* ]] && is_pos_int "${vm_mem_mib:-0}"; then
+        req_gib=$(( (vm_mem_mib + 1023) / 1024 ))
+        free_hp_gib="$(get_free_hugepages_gib)"
+        if [ "$free_hp_gib" -ge 0 ] && [ "$free_hp_gib" -lt "$req_gib" ]; then
+            err "E-RAM-05" "HugePages libere insufficienti per VM $target_vmid: disponibili ${free_hp_gib}GiB, richieste ${req_gib}GiB. Ferma altre VM o usa Cambio Profilo."
+            return 1
+        fi
+    fi
+
+    # 4. Non-destructive CPU affinity overlap check against running VMs
+    local target_aff other_aff c
+    local -a target_cpus=() other_cpus=()
+    local -A target_cpu_map=()
+    target_aff="$(awk '/^affinity:[[:space:]]*/ {print $2; exit}' <<< "$cfg")"
+    if [ -n "$target_aff" ] && expand_cpu_list_into "$target_aff" target_cpus; then
+        for c in "${target_cpus[@]}"; do
+            target_cpu_map[$c]=1
+        done
+        for other_vmid in $running_vms; do
+            [ "$other_vmid" = "$target_vmid" ] && continue
+            other_cfg="$(qm config "$other_vmid" 2>/dev/null || true)"
+            other_aff="$(awk '/^affinity:[[:space:]]*/ {print $2; exit}' <<< "$other_cfg")"
+            if [ -n "$other_aff" ] && expand_cpu_list_into "$other_aff" other_cpus; then
+                for c in "${other_cpus[@]}"; do
+                    if [ -n "${target_cpu_map[$c]:-}" ]; then
+                        err "E-CPU-06" "Conflitto CPU affinity: VM $target_vmid (${target_aff}) condivide il thread CPU $c con la VM attiva $other_vmid (${other_aff}). Usa Cambio Profilo."
+                        return 1
+                    fi
+                done
+            fi
+        done
+    fi
+
+    echo ">> Avvio singola VM $target_vmid (pre-check hardware superato)..."
+    if ! run_cmd qm start "$target_vmid"; then
+        err "E-PVE-05" "Avvio 'qm start $target_vmid' fallito."
+        return 1
+    fi
+    return 0
+}
+
 execute_profile() {
     local pid="$1"
     if [ -z "${PROFILE_EXISTS[$pid]:-}" ]; then
@@ -1666,7 +1848,15 @@ execute_profile() {
     case "${PROFILE_TYPE[$pid]}" in
         vm_profile)   avvia_profilo_vm "$pid"; return $? ;;
         host_gui)     avvia_gui_host "$pid"; return $? ;;
-        host_shell)   echo ">> Accesso alla shell Proxmox CLI concesso."; return 0 ;;
+        host_shell)
+            assicura_vm_spente || return 1
+            ferma_gui_host || return 1
+            if [ -n "$BT_USB_ID" ] && is_bt_in_use_by_host; then
+                disattiva_bt_host || return 1
+            fi
+            echo ">> Accesso alla shell Proxmox CLI concesso."
+            return 0
+            ;;
         shutdown_all) spegni_tutte_le_vm; return $? ;;
         *)
             err "E-CFG-08" "Tipo profilo non supportato: '${PROFILE_TYPE[$pid]}' (ID $pid)."
@@ -1875,7 +2065,7 @@ if [ "$VALIDATE_ONLY" -eq 1 ]; then
     exit $?
 fi
 
-if [ "$CFG_OK" -ne 0 ]; then
+if [ "$DAEMON_MODE" -eq 0 ] && [ "$CFG_OK" -ne 0 ]; then
     err "E-CFG-02" "Configurazione non valida. Esegui '$(basename "$0") --test' per il dettaglio completo."
     exit 1
 fi
@@ -1893,6 +2083,14 @@ if [ -n "$CLI_PROFILE" ]; then
         acquire_lock || exit 1
     fi
     execute_profile "$CLI_PROFILE"
+    exit $?
+fi
+
+if [ -n "$START_SINGLE_VM" ]; then
+    if [ "$DRY_RUN" -eq 0 ]; then
+        acquire_lock || exit 1
+    fi
+    avvia_singola_vm "$START_SINGLE_VM"
     exit $?
 fi
 
@@ -2009,6 +2207,180 @@ invia_boot_report() {
 
     return 0
 }
+
+# =========================================================
+# Live Orchestration Agent (--daemon Outbound Long-Polling)
+# =========================================================
+invia_live_command_report() {
+    local command_id="$1" outcome="$2" detail="${3:-}"
+
+    if [ -z "$WEBAPP_HOST" ] || [ -z "$WEBAPP_SYNC_TOKEN" ]; then
+        return 0
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+        return 0
+    fi
+
+    local safe_id="${command_id//[^a-zA-Z0-9._-]/}"
+    if [ -z "$safe_id" ]; then
+        return 0
+    fi
+
+    local payload
+    payload=$(jq -cn \
+        --arg commandId "$safe_id" \
+        --arg outcome "$outcome" \
+        --arg detail "${detail:0:500}" \
+        '{commandId:$commandId, outcome:$outcome, detail:$detail}')
+
+    curl -s -m 8 --connect-timeout 3 -X POST \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer ${WEBAPP_SYNC_TOKEN}" \
+        --data-binary "$payload" \
+        "http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/live-command" >/dev/null 2>&1 || \
+        warn "W-NET-02" "Report comando live '$safe_id' non consegnato."
+
+    return 0
+}
+
+run_live_subcommand() {
+    "$SELF_SCRIPT" --config "$CONFIG_FILE" "$@"
+}
+
+processa_live_command_once() {
+    local wait_sec="${1:-25}"
+
+    if [ -z "$WEBAPP_HOST" ] || [ -z "$WEBAPP_SYNC_TOKEN" ]; then
+        return 2
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+        return 2
+    fi
+
+    local endpoint="http://${WEBAPP_HOST}:${WEBAPP_PORT}/api/proxmox/live-command?consume=true&wait=${wait_sec}"
+    local max_time=$((wait_sec + 10))
+    local resp_with_code curl_rc http_code body
+    resp_with_code=$(curl -sS -m "$max_time" --connect-timeout 3 \
+        -H "Authorization: Bearer ${WEBAPP_SYNC_TOKEN}" \
+        -w $'\n%{http_code}' "$endpoint" 2>/dev/null)
+    curl_rc=$?
+
+    if [ "$curl_rc" -ne 0 ]; then
+        return 2
+    fi
+
+    http_code="${resp_with_code##*$'\n'}"
+    body="${resp_with_code%$'\n'*}"
+
+    if [[ ! "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+        return 2
+    fi
+    if [ -z "$body" ] || ! jq -e . <<< "$body" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    local active cmd_id cmd_kind cmd_prof cmd_vmid
+    active=$(jq -r 'if .active == true then "true" else "false" end' <<< "$body" 2>/dev/null)
+    if [ "$active" != "true" ]; then
+        return 0
+    fi
+
+    cmd_id=$(jq -r '.command.id // ""' <<< "$body" 2>/dev/null)
+    cmd_kind=$(jq -r '.command.kind // ""' <<< "$body" 2>/dev/null)
+    cmd_prof=$(jq -r 'if .command.profileId == null then "" else (.command.profileId | tostring) end' <<< "$body" 2>/dev/null)
+    cmd_vmid=$(jq -r 'if .command.vmid == null then "" else (.command.vmid | tostring) end' <<< "$body" 2>/dev/null)
+
+    if [ -z "$cmd_id" ]; then
+        return 0
+    fi
+
+    local exec_out exec_rc last_err
+    case "$cmd_kind" in
+        apply_profile)
+            if [ -z "$cmd_prof" ]; then
+                invia_live_command_report "$cmd_id" "failed" "ID profilo mancante nel comando apply_profile."
+                return 0
+            fi
+            echo "[live-agent] Esecuzione profilo a caldo '$cmd_prof' (cmd=$cmd_id)..."
+            exec_out="$(run_live_subcommand --profile "$cmd_prof" 2>&1)"
+            exec_rc=$?
+            printf '%s\n' "$exec_out"
+            if [ "$exec_rc" -eq 0 ]; then
+                invia_live_command_report "$cmd_id" "succeeded" "Profilo '$cmd_prof' applicato a caldo con successo."
+                invia_boot_report "$cmd_prof" "executed" "live" "live agent hot-switch"
+            else
+                last_err="$(grep -E 'ERRORE:|fallit' <<< "$exec_out" | tail -n 1)"
+                [ -z "$last_err" ] && last_err="$(tail -n 1 <<< "$exec_out")"
+                invia_live_command_report "$cmd_id" "failed" "${last_err:-Applicazione profilo '$cmd_prof' fallita (rc=$exec_rc).}"
+                invia_boot_report "$cmd_prof" "failed" "live" "${last_err:-live agent hot-switch failed}"
+            fi
+            ;;
+        start_vm)
+            if [[ ! "$cmd_vmid" =~ ^[1-9][0-9]*$ ]]; then
+                invia_live_command_report "$cmd_id" "failed" "VMID non valido nel comando start_vm."
+                return 0
+            fi
+            echo "[live-agent] Avvio singola VM $cmd_vmid con pre-check hardware (cmd=$cmd_id)..."
+            exec_out="$(run_live_subcommand --start-vm "$cmd_vmid" 2>&1)"
+            exec_rc=$?
+            printf '%s\n' "$exec_out"
+            if [ "$exec_rc" -eq 0 ]; then
+                invia_live_command_report "$cmd_id" "succeeded" "VM $cmd_vmid avviata correttamente."
+            else
+                last_err="$(grep -E 'ERRORE:|Conflitto|insufficienti' <<< "$exec_out" | tail -n 1)"
+                [ -z "$last_err" ] && last_err="$(tail -n 1 <<< "$exec_out")"
+                invia_live_command_report "$cmd_id" "failed" "${last_err:-Avvio VM $cmd_vmid bloccato o fallito (rc=$exec_rc).}"
+            fi
+            ;;
+        *)
+            invia_live_command_report "$cmd_id" "failed" "Tipo comando live non supportato: '$cmd_kind'."
+            ;;
+    esac
+
+    return 0
+}
+
+refresh_daemon_webapp_settings() {
+    [ -r "$CONFIG_FILE" ] || return 1
+    local raw
+    if ! raw=$(jq -r '[
+        (.settings.webapp_host // ""),
+        ((.settings.webapp_port // 3000) | tostring),
+        (.settings.webapp_sync_token // "")
+    ] | join("\u001f")' "$CONFIG_FILE" 2>/dev/null); then
+        return 1
+    fi
+    local h p t
+    IFS="$US" read -r h p t <<< "$raw"
+    WEBAPP_HOST="$h"
+    is_pos_int "$p" && WEBAPP_PORT="$p"
+    WEBAPP_SYNC_TOKEN="$t"
+    return 0
+}
+
+run_daemon_loop() {
+    echo "[live-agent] Avvio demone in ascolto comandi live (config: $CONFIG_FILE)..."
+    local rc
+    while true; do
+        refresh_daemon_webapp_settings || true
+        if [ -z "$WEBAPP_HOST" ] || [ -z "$WEBAPP_SYNC_TOKEN" ] || [ "$WEBAPP_SYNC_TOKEN" = "replace-with-a-long-random-secret" ]; then
+            sleep 5
+            continue
+        fi
+        processa_live_command_once 25
+        rc=$?
+        if [ "$rc" -eq 2 ]; then
+            sleep 5
+        else
+            sleep 0.2
+        fi
+    done
+}
+
+if [ "$DAEMON_MODE" -eq 1 ]; then
+    run_daemon_loop
+    exit $?
+fi
 
 controlla_profilo_remoto() {
     if [ -z "$WEBAPP_HOST" ]; then
