@@ -1,0 +1,24 @@
+[Unit]
+Description=Proxmox System Boot Menu (interactive, physical console)
+# The boot menu is interactive and needs a real TTY: this unit attaches to the
+# physical console (tty1). WARNING: that conflicts with getty@tty1.service (the
+# login prompt). install.sh deploys this unit but does NOT enable it by default;
+# use `install.sh --enable-menu` (and mask getty@tty1 if you want the login back
+# after the menu exits) to opt in.
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vm-boot-menu.sh
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+RemainAfterExit=no
+Restart=no
+User=root
+
+[Install]
+WantedBy=multi-user.target

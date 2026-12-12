@@ -73,7 +73,7 @@
     "webapp_endpoint": "/api/proxmox/boot-profile?consume=true",
     "webapp_sync_endpoint": "/api/proxmox/boot-profiles/sync",
     "webapp_sync_token": "replace-with-a-long-random-secret",
-    "hookscript": "",
+    "hookscript": "local:snippets/pin-smt-1to1.sh",
     "ram_fallback_gib": 58,
     "shutdown_timeout_sec": 60,
     "vfio_settle_sec": 3,

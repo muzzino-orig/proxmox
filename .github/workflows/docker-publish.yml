@@ -98,3 +98,54 @@ jobs:
             git push origin HEAD
             echo "✅ Successfully deployed $PROJECT_XML to root of ${TARGET_REPO}"
           fi
+
+  # TASK 3: Host-Plane Release Tarball (no-git-clone install path)
+  # Packages the tracked host-plane scripts into a versioned tarball and
+  # attaches it to a rolling `host-plane` GitHub Release so the physical
+  # Proxmox host can be provisioned with a single curl|tar command, without
+  # cloning the repository. The gitignored production JSON is never included.
+  publish-host-plane:
+    name: Publish Host-Plane Release Tarball
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build host-plane tarball
+        run: |
+          set -euo pipefail
+          # Only the tracked host-plane assets; the gitignored production
+          # vm-boot-menu.json is never staged into the tarball.
+          tar -czf proxmox-host-plane.tar.gz -C proxmox \
+            install.sh \
+            vm-boot-menu.sh \
+            pin-smt-1to1.sh \
+            vm-boot-menu.json.example \
+            vm-boot-menu.service \
+            vm-boot-sync.service \
+            vm-boot-sync.timer
+          echo "Tarball contents:"
+          tar -tzf proxmox-host-plane.tar.gz
+
+      - name: Publish rolling host-plane release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: host-plane
+          name: Host Plane (latest)
+          body: |
+            Rolling release of the Proxmox host-plane scripts (boot orchestrator,
+            installer, SMT hookscript, systemd units). Updated on every push to
+            `main`. Provision the physical host without cloning:
+
+            ```bash
+            sudo mkdir -p /opt/proxmox-host && curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/proxmox-host-plane.tar.gz \
+              | sudo tar -xz -C /opt/proxmox-host && sudo bash /opt/proxmox-host/install.sh
+            ```
+          files: proxmox-host-plane.tar.gz
+          prerelease: false
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

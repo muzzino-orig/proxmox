@@ -160,8 +160,11 @@ Dashboard actions map to two mutually exclusive branches:
 │   ├── utils.ts                   # Type-safe error handling, client IP extraction
 │   └── wol.ts                     # Multi-destination UDP Magic Packet builder & sender
 ├── proxmox/
+│   ├── install.sh                 # Idempotent host installer (+ --uninstall) for the boot plane
+│   ├── pin-smt-1to1.sh            # SMT QEMU hookscript (1:1 vCPU pinning) → snippet storage
 │   ├── vm-boot-menu.sh            # Host boot orchestrator (deploy to /usr/local/bin/)
 │   ├── vm-boot-menu.json.example  # Sanitized configuration template (tracked)
+│   ├── vm-boot-menu.service       # Reference systemd unit: interactive boot menu on tty1 (not enabled by default)
 │   ├── vm-boot-sync.service       # Reference systemd unit: catalog Push-Sync (deploy to /etc/systemd/system/)
 │   └── vm-boot-sync.timer         # Reference systemd timer: 2 min after boot, then every 10 min
 ├── public/
@@ -301,38 +304,57 @@ docker compose up -d
 
 ## Physical Host Setup (Proxmox VE)
 
-1. Copy the orchestrator to `/usr/local/bin/`:
-   ```bash
-   sudo cp proxmox/vm-boot-menu.sh /usr/local/bin/vm-boot-menu.sh
-   sudo chmod +x /usr/local/bin/vm-boot-menu.sh
-   ```
-2. Create the configuration from the sanitized template and fill in your real values:
-   ```bash
-   sudo cp proxmox/vm-boot-menu.json.example /usr/local/bin/vm-boot-menu.json
-   sudo nano /usr/local/bin/vm-boot-menu.json
-   ```
-   Set at minimum:
-   - `settings.webapp_host` / `settings.webapp_port` → address of the Web App container
-   - `settings.webapp_sync_token` → the same value as `BOOT_PROFILES_SYNC_TOKEN`
-   - `hardware.gpu.config`, `hardware.bluetooth.usb_id` → your real passthrough devices
-   - `vms` → your real guest ids and names
-3. Validate before rebooting:
-   ```bash
-   sudo /usr/local/bin/vm-boot-menu.sh --test          # blocking validation
-   sudo /usr/local/bin/vm-boot-menu.sh --sync          # publish the catalog now (strict)
-   sudo /usr/local/bin/vm-boot-menu.sh --list-json     # preview the v2.1 snapshot
-   ```
-4. Trigger the menu at early boot on the physical TTY (systemd unit or `/etc/rc.local`):
-   ```bash
-   /usr/local/bin/vm-boot-menu.sh
-   ```
-   At first boot the script pushes the catalog in the background (best-effort), then pulls any staged profile and applies it. After each profile run it reports the outcome back to `POST /api/proxmox/boot-report` (best-effort, fire-and-forget).
-5. (Optional) Keep the catalog fresh with the reference systemd timer — Push-Sync runs 2 minutes after boot, then every 10 minutes:
-   ```bash
-   sudo cp proxmox/vm-boot-sync.service proxmox/vm-boot-sync.timer /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now vm-boot-sync.timer
-   ```
+The host plane is provisioned on the bare-metal Proxmox VE host with a single command — no `git clone` required. Each push to `main` publishes a rolling `host-plane` GitHub Release containing the tracked host-plane scripts (boot orchestrator, installer, SMT hookscript, systemd units); the gitignored production JSON is never included.
+
+```bash
+# One-shot provisioning from the latest rolling release:
+sudo mkdir -p /opt/proxmox-host
+curl -fsSL https://github.com/muzzino-orig/proxmox/releases/latest/download/proxmox-host-plane.tar.gz \
+  | sudo tar -xz -C /opt/proxmox-host
+sudo bash /opt/proxmox-host/install.sh --dry-run   # preview the plan (no mutation)
+sudo bash /opt/proxmox-host/install.sh             # install everything
+```
+
+The installer (`proxmox/install.sh`) is idempotent and deploys:
+
+- `vm-boot-menu.sh` → `/usr/local/bin/vm-boot-menu.sh`
+- `vm-boot-menu.json` → `/usr/local/bin/vm-boot-menu.json` (created from the sanitized template **only if absent**, so a real config is never overwritten on re-runs)
+- `vm-boot-menu.service`, `vm-boot-sync.service`, `vm-boot-sync.timer` → `/etc/systemd/system/`
+- `pin-smt-1to1.sh` (SMT QEMU hookscript) → the snippet storage resolved from `settings.hookscript`
+- an initial catalog Push-Sync (`vm-boot-menu.sh --sync`)
+
+To update an existing host later, re-run the same `curl | tar` against `/opt/proxmox-host` and execute `install.sh` again; the real config is preserved.
+
+Then fill in the real values in `/usr/local/bin/vm-boot-menu.json`:
+
+- `settings.webapp_host` / `settings.webapp_port` → address of the Web App container
+- `settings.webapp_sync_token` → the same value as `BOOT_PROFILES_SYNC_TOKEN`
+- `settings.hookscript` → e.g. `local-btrfs:snippets/pin-smt-1to1.sh`
+- `hardware.gpu.config`, `hardware.bluetooth.usb_id` → your real passthrough devices
+- `vms` → your real guest ids and names
+
+Validate before rebooting:
+
+```bash
+sudo /usr/local/bin/vm-boot-menu.sh --test          # blocking validation
+sudo /usr/local/bin/vm-boot-menu.sh --sync          # publish the catalog now (strict)
+sudo /usr/local/bin/vm-boot-menu.sh --list-json     # preview the v2.1 snapshot
+```
+
+Installer flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--dry-run` | Print the plan without performing any mutation. |
+| `--config <file>` | Use an alternative JSON source instead of the example template. |
+| `--snippets-dir <path>` | Force where `pin-smt-1to1.sh` is installed (default: resolved from `settings.hookscript` via `storage.cfg`). |
+| `--no-smt` | Do not install the SMT QEMU hookscript. |
+| `--no-sync` | Skip the initial catalog Push-Sync. |
+| `--enable-menu` | Enable `vm-boot-menu.service` at boot (attaches to `/dev/tty1`, conflicts with `getty@tty1`; mask getty if needed). |
+| `--uninstall` | Remove the installed units and scripts (keeps the JSON config). |
+| `--purge-config` | With `--uninstall`, also remove `/usr/local/bin/vm-boot-menu.json`. |
+
+At first boot the orchestrator pushes the catalog in the background (best-effort), then pulls any staged profile and applies it. After each profile run it reports the outcome back to `POST /api/proxmox/boot-report` (best-effort, fire-and-forget). To trigger the interactive menu at early boot on the physical TTY, opt in with `install.sh --enable-menu`; the `vm-boot-sync.timer` keeps the catalog fresh (2 minutes after boot, then every 10 minutes) and is enabled by default.
 
 Useful orchestrator flags: `--test`, `--sync`, `--list-json`, `--dry-run <profile>`, `--profile <id>`, `--config <path>`.
 

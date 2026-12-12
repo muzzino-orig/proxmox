@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.94.0] - 2026-12-12
+
+### Added
+- **Idempotent host installer** (`proxmox/install.sh`): deploys the boot orchestrator, the sanitized config template (only when absent, so a real config is never overwritten on re-runs), the three reference systemd units and the SMT QEMU hookscript into their canonical host paths, then runs an initial catalog Push-Sync. Safe to re-run; `--uninstall` reverses it and preserves the JSON config unless `--purge-config` is given. Flags: `--dry-run`, `--config`, `--snippets-dir`, `--no-smt`, `--no-sync`, `--enable-menu`.
+- **Rolling host-plane release tarball** (`docker-publish.yml` → `publish-host-plane` job): each push to `main` packages the tracked host-plane scripts (`install.sh`, `vm-boot-menu.sh`, `pin-smt-1to1.sh`, the sanitized config template and the three systemd units) into `proxmox-host-plane.tar.gz` and attaches it to a rolling `host-plane` GitHub Release. The physical Proxmox host can now be provisioned with a single `curl | tar | install.sh` command, without cloning the repository; the gitignored production JSON is never included.
+- **Boot menu trigger unit** (`proxmox/vm-boot-menu.service`): reference systemd unit that runs the interactive boot menu on the physical console (`/dev/tty1`) at early boot. Installed but not enabled by default because it conflicts with `getty@tty1`; opt in via `install.sh --enable-menu`.
+- **Installer test coverage** (`tests/bash/installScript.test.ts` + `tests/bash/installHarness.sh`): 20 bash-unit cases covering dry-run safety, config non-overwrite and idempotency, unit-enable logic, hookscript snippet-dir resolution (explicit and via `storage.cfg`), the `--no-smt` skip and uninstall config preservation, plus argument-parsing exit codes.
+
+### Changed
+- **Hookscript deployment is config-driven**: `settings.hookscript` (e.g. `local-btrfs:snippets/pin-smt-1to1.sh`) drives where the SMT hookscript lives; the sanitized `vm-boot-menu.json.example` documents it and `install.sh` resolves the snippet storage from it so `pin-smt-1to1.sh` lands where QEMU expects.
+- **`pin-smt-1to1.sh` remediation guidance**: the `-smp` mismatch error now tells the operator to re-apply the profile from the boot menu instead of referencing the removed `sync-vm-smt.sh`.
+
+### Removed
+- **`proxmox/sync-vm-smt.sh`**: its SMT 1:1 `-smp` logic is already identical inside `vm-boot-menu.sh`, and hookscript attachment is driven by `settings.hookscript`, so the standalone helper is no longer needed.
+
+### Fixed
+- **Unused loop variable in `vm-boot-menu.sh`**: the btusb re-bind retry loop kept a `tries` counter that was never read (ShellCheck SC2034); replaced with an arithmetic C-style loop, eliminating the only unused variable in the host-plane scripts.
+
 ## [0.93.0] - 2026-12-12
 
 ### Added
