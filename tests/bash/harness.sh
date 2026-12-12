@@ -216,6 +216,150 @@ case "$CASE_NAME" in
     assert_contains "non raggiungibile dopo 4 tentativi" "$out"
     ;;
 
+  live-report-ok)
+    WEBAPP_HOST="192.0.2.10"
+    WEBAPP_PORT="3008"
+    WEBAPP_SYNC_TOKEN="test-token"
+    eval "$(extract_fn invia_live_command_report)"
+    invia_live_command_report "cmd_123" "succeeded" "Profilo applicato" || fail "must return 0"
+    call="$(cat "$CURL_LOG")"
+    assert_contains "/api/proxmox/live-command" "$call"
+    assert_contains '"commandId":"cmd_123"' "$call"
+    assert_contains '"outcome":"succeeded"' "$call"
+    assert_contains "Bearer test-token" "$call"
+    ;;
+
+  live-poll-apply-profile-ok)
+    WEBAPP_HOST="192.0.2.10"
+    WEBAPP_PORT="3008"
+    WEBAPP_SYNC_TOKEN="test-token"
+    CURL_BODY='{"active":true,"command":{"id":"cmd_42","kind":"apply_profile","profileId":"2"}}'
+    CURL_CODE=200
+    run_live_subcommand() { echo "LIVE_SUB: $*"; return 0; }
+    invia_live_command_report() { echo "LIVE_REPORT: $1|$2|$3"; return 0; }
+    eval "$(extract_fn processa_live_command_once)"
+    out="$(processa_live_command_once 5)" || fail "must return 0"
+    assert_contains "LIVE_SUB: --profile 2" "$out"
+    assert_contains "LIVE_REPORT: cmd_42|succeeded|" "$out"
+    assert_contains "REPORT: 2 executed live" "$out"
+    ;;
+
+  live-poll-apply-profile-fail)
+    WEBAPP_HOST="192.0.2.10"
+    WEBAPP_PORT="3008"
+    WEBAPP_SYNC_TOKEN="test-token"
+    CURL_BODY='{"active":true,"command":{"id":"cmd_43","kind":"apply_profile","profileId":"2"}}'
+    CURL_CODE=200
+    run_live_subcommand() { echo "[E-RAM-05] ERRORE: HugePages libere insufficienti"; return 1; }
+    invia_live_command_report() { echo "LIVE_REPORT: $1|$2|$3"; return 0; }
+    eval "$(extract_fn processa_live_command_once)"
+    out="$(processa_live_command_once 5)" || fail "must return 0"
+    assert_contains "LIVE_REPORT: cmd_43|failed|[E-RAM-05] ERRORE: HugePages libere insufficienti" "$out"
+    assert_contains "REPORT: 2 failed live" "$out"
+    ;;
+
+  live-poll-start-vm-ok)
+    WEBAPP_HOST="192.0.2.10"
+    WEBAPP_PORT="3008"
+    WEBAPP_SYNC_TOKEN="test-token"
+    CURL_BODY='{"active":true,"command":{"id":"cmd_44","kind":"start_vm","vmid":105}}'
+    CURL_CODE=200
+    run_live_subcommand() { echo "LIVE_SUB: $*"; return 0; }
+    invia_live_command_report() { echo "LIVE_REPORT: $1|$2|$3"; return 0; }
+    eval "$(extract_fn processa_live_command_once)"
+    out="$(processa_live_command_once 5)" || fail "must return 0"
+    assert_contains "LIVE_SUB: --start-vm 105" "$out"
+    assert_contains "LIVE_REPORT: cmd_44|succeeded|VM 105 avviata" "$out"
+    ;;
+
+  single-vm-gpu-conflict-vm)
+    DRY_RUN=0
+    BT_USB_ID=""
+    RAM_POOL_SOURCE="fallback JSON"
+    err() { echo "ERR: $1 $2"; }
+    require_proxmox_runtime() { return 0; }
+    run_cmd() { echo "RUN_CMD: $*"; return 0; }
+    systemctl() { return 1; }
+    eval "$(extract_fn expand_cpu_list_into)"
+    qm() {
+        case "$1" in
+            status) echo "status: stopped"; return 0 ;;
+            list) printf 'VMID NAME STATUS\n100 Gaming running\n105 Dev stopped\n'; return 0 ;;
+            config)
+                if [ "$2" = "105" ]; then
+                    printf 'memory: 8192\nhostpci0: mapping=GPU\naffinity: 9-12\n'
+                else
+                    printf 'memory: 16384\nhostpci0: mapping=GPU\naffinity: 1-4\n'
+                fi
+                return 0
+                ;;
+        esac
+    }
+    eval "$(extract_fn avvia_singola_vm)"
+    rc=0
+    out="$(avvia_singola_vm 105 2>&1)" || rc=$?
+    [ "$rc" -eq 1 ] || fail "must reject GPU conflict with exit 1 (rc=$rc)"
+    assert_contains "E-HW-09" "$out"
+    ;;
+
+  single-vm-affinity-conflict)
+    DRY_RUN=0
+    BT_USB_ID=""
+    RAM_POOL_SOURCE="fallback JSON"
+    err() { echo "ERR: $1 $2"; }
+    require_proxmox_runtime() { return 0; }
+    run_cmd() { echo "RUN_CMD: $*"; return 0; }
+    systemctl() { return 1; }
+    eval "$(extract_fn expand_cpu_list_into)"
+    qm() {
+        case "$1" in
+            status) echo "status: stopped"; return 0 ;;
+            list) printf 'VMID NAME STATUS\n100 Gaming running\n105 Dev stopped\n'; return 0 ;;
+            config)
+                if [ "$2" = "105" ]; then
+                    printf 'memory: 8192\naffinity: 3-6\n'
+                else
+                    printf 'memory: 16384\naffinity: 1-4\n'
+                fi
+                return 0
+                ;;
+        esac
+    }
+    eval "$(extract_fn avvia_singola_vm)"
+    rc=0
+    out="$(avvia_singola_vm 105 2>&1)" || rc=$?
+    [ "$rc" -eq 1 ] || fail "must reject CPU affinity overlap with exit 1 (rc=$rc)"
+    assert_contains "E-CPU-06" "$out"
+    ;;
+
+  single-vm-start-ok)
+    DRY_RUN=0
+    BT_USB_ID=""
+    RAM_POOL_SOURCE="fallback JSON"
+    err() { echo "ERR: $1 $2"; }
+    require_proxmox_runtime() { return 0; }
+    run_cmd() { echo "RUN_CMD: $*"; return 0; }
+    systemctl() { return 1; }
+    eval "$(extract_fn expand_cpu_list_into)"
+    qm() {
+        case "$1" in
+            status) echo "status: stopped"; return 0 ;;
+            list) printf 'VMID NAME STATUS\n100 Primary running\n105 Dev stopped\n'; return 0 ;;
+            config)
+                if [ "$2" = "105" ]; then
+                    printf 'memory: 8192\naffinity: 5-8\n'
+                else
+                    printf 'memory: 16384\naffinity: 1-4\n'
+                fi
+                return 0
+                ;;
+        esac
+    }
+    eval "$(extract_fn avvia_singola_vm)"
+    out="$(avvia_singola_vm 105 2>&1)" || fail "must succeed when no conflicts exist"
+    assert_contains "RUN_CMD: qm start 105" "$out"
+    ;;
+
   *)
     echo "Unknown case: $CASE_NAME"
     exit 2

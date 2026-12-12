@@ -10,33 +10,57 @@ import {
   AlertCircle,
   Server,
   Zap,
+  Play,
+  Power,
+  RotateCcw,
+  OctagonAlert,
+  Loader2,
 } from 'lucide-react';
-import type { ProxmoxVM } from '@/lib/proxmox';
+import type { ProxmoxVM, SingleVmRestAction } from '@/lib/proxmox';
 import { formatBytes, formatUptime } from '@/lib/formatters';
 
 interface VMListProps {
   vms: ProxmoxVM[];
   isLoading: boolean;
   serverOnline: boolean;
+  liveAgentOnline?: boolean;
   errorMessage?: string | null;
   onRefresh: () => void;
   onOpenDiagnostics?: () => void;
   onOpenStartVmsModal?: () => void;
   onOpenShutdownAllVmsModal?: () => void;
+  onVmAction?: (vm: ProxmoxVM, action: SingleVmRestAction) => Promise<void>;
 }
 
 export function VMList({
   vms,
   isLoading,
   serverOnline,
+  liveAgentOnline = false,
   errorMessage,
   onRefresh,
   onOpenDiagnostics,
   onOpenStartVmsModal,
   onOpenShutdownAllVmsModal,
+  onVmAction,
 }: VMListProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped'>('all');
+  const [busyAction, setBusyAction] = useState<{ vmid: number; action: SingleVmRestAction } | null>(
+    null
+  );
+  const [confirmForceStopVmid, setConfirmForceStopVmid] = useState<number | null>(null);
+
+  const triggerVmAction = async (vm: ProxmoxVM, action: SingleVmRestAction) => {
+    if (!onVmAction) return;
+    setBusyAction({ vmid: vm.vmid, action });
+    setConfirmForceStopVmid(null);
+    try {
+      await onVmAction(vm, action);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const filteredVms = useMemo(() => {
     return vms.filter((vm) => {
@@ -340,14 +364,109 @@ export function VMList({
                   </div>
                 </div>
 
-                {/* Read-Only Badge */}
-                <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 italic">
-                    Configurata da script dinamico Proxmox
-                  </span>
-                  <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-slate-700">
-                    Sola Lettura
-                  </span>
+                {/* Dynamic Single-VM Lifecycle Controls */}
+                <div className="mt-4 pt-3 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+                  {onVmAction ? (
+                    isRunning ? (
+                      <>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => void triggerVmAction(vm, 'shutdown')}
+                            disabled={busyAction !== null}
+                            title="Arresto pulito ACPI / QEMU Guest Agent"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition disabled:opacity-50"
+                          >
+                            {busyAction?.vmid === vm.vmid && busyAction.action === 'shutdown' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Power className="w-3.5 h-3.5" />
+                            )}
+                            <span>Arresta</span>
+                          </button>
+
+                          <button
+                            onClick={() => void triggerVmAction(vm, 'reboot')}
+                            disabled={busyAction !== null}
+                            title="Riavvia guest"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold transition disabled:opacity-50"
+                          >
+                            {busyAction?.vmid === vm.vmid && busyAction.action === 'reboot' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            )}
+                            <span>Riavvia</span>
+                          </button>
+                        </div>
+
+                        {confirmForceStopVmid === vm.vmid ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => void triggerVmAction(vm, 'stop')}
+                              disabled={busyAction !== null}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition disabled:opacity-50"
+                            >
+                              <span>Conferma Stop</span>
+                            </button>
+                            <button
+                              onClick={() => setConfirmForceStopVmid(null)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold transition"
+                            >
+                              Annulla
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmForceStopVmid(vm.vmid)}
+                            disabled={busyAction !== null}
+                            title="Arresto forzato immediato (qm stop)"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-medium transition disabled:opacity-50"
+                          >
+                            <OctagonAlert className="w-3.5 h-3.5" />
+                            <span>Stop</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {vm.type === 'lxc'
+                            ? 'Avvio diretto LXC'
+                            : liveAgentOnline
+                            ? 'Pre-check hardware attivo'
+                            : 'Richiede Live Agent'}
+                        </span>
+                        <button
+                          onClick={() => void triggerVmAction(vm, 'start')}
+                          disabled={
+                            busyAction !== null || (vm.type !== 'lxc' && !liveAgentOnline)
+                          }
+                          title={
+                            vm.type !== 'lxc' && !liveAgentOnline
+                              ? 'Attiva vm-boot-agent.service sull’host Proxmox per l’avvio singolo con controllo conflitti hardware'
+                              : 'Avvia risorsa virtuale'
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold transition disabled:opacity-40"
+                        >
+                          {busyAction?.vmid === vm.vmid && busyAction.action === 'start' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5" />
+                          )}
+                          <span>Avvia</span>
+                        </button>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <span className="text-[11px] text-slate-500 italic">
+                        Configurata da script dinamico Proxmox
+                      </span>
+                      <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-slate-700">
+                        Sola Lettura
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             );

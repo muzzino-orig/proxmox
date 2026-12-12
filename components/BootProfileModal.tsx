@@ -20,16 +20,22 @@ import {
 import type {
   BootProfileEntry,
   BootProfileSnapshot,
+  LiveAgentStatus,
   PendingBootProfileStatus,
 } from '@/lib/bootProfileTypes';
 
 export interface BootProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (profileId: string, profileType: BootProfileEntry['type']) => Promise<void>;
+  onConfirm: (
+    profileId: string,
+    profileType: BootProfileEntry['type'],
+    options?: { forceReboot?: boolean; useLiveAgent?: boolean }
+  ) => Promise<void>;
   onColdStartWol?: () => Promise<void>;
   onCancelPending?: () => Promise<void>;
   pendingProfile?: PendingBootProfileStatus | null;
+  liveAgentOnline?: boolean;
   macAddress: string;
   isServerOnline?: boolean;
   runningVmsCount?: number;
@@ -128,6 +134,7 @@ interface CatalogPayload {
     syncedAt?: string | null;
     isSimulated?: boolean;
   };
+  liveAgent?: LiveAgentStatus;
 }
 
 export function BootProfileModal({
@@ -137,6 +144,7 @@ export function BootProfileModal({
   onColdStartWol,
   onCancelPending,
   pendingProfile,
+  liveAgentOnline = false,
   macAddress,
   isServerOnline = false,
   runningVmsCount = 0,
@@ -145,6 +153,8 @@ export function BootProfileModal({
   const [snapshot, setSnapshot] = useState<BootProfileSnapshot | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [isSimulated, setIsSimulated] = useState<boolean>(false);
+  const [catalogAgentOnline, setCatalogAgentOnline] = useState<boolean>(false);
+  const [forceReboot, setForceReboot] = useState<boolean>(false);
   const [selectedProfile, setSelectedProfile] = useState<string>('');
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -170,6 +180,7 @@ export function BootProfileModal({
     setSnapshot(nextSnapshot);
     setSyncedAt(payload.catalog?.syncedAt ?? null);
     setIsSimulated(Boolean(payload.catalog?.isSimulated));
+    setCatalogAgentOnline(Boolean(payload.liveAgent?.agentOnline));
 
     setSelectedProfile((current) => {
       if (!nextSnapshot) return '';
@@ -226,10 +237,13 @@ export function BootProfileModal({
 
   const handleClose = () => {
     setConfirmedProfile(null);
+    setForceReboot(false);
     onClose();
   };
 
+  const effectiveAgentOnline = Boolean(liveAgentOnline || catalogAgentOnline);
   const isShutdownAll = selectedEntry?.type === 'shutdown_all';
+  const useLiveSwitch = isServerOnline && !isShutdownAll && effectiveAgentOnline && !forceReboot;
   const needsRebootAck = isServerOnline && !isShutdownAll && runningVmsCount > 0;
   const canSubmit =
     Boolean(selectedEntry) && !submitting && !loadingCatalog && (!needsRebootAck || rebootConfirmed);
@@ -238,7 +252,10 @@ export function BootProfileModal({
     if (!selectedEntry) return;
     setSubmitting(true);
     try {
-      await onConfirm(selectedEntry.id, selectedEntry.type);
+      await onConfirm(selectedEntry.id, selectedEntry.type, {
+        forceReboot,
+        useLiveAgent: useLiveSwitch,
+      });
       handleClose();
     } finally {
       setSubmitting(false);
@@ -279,13 +296,20 @@ export function BootProfileModal({
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isServerOnline
-                  ? `Nodo ${nodeName || 'Proxmox'} online: la selezione viene prenotata e applicata al boot.`
+                  ? effectiveAgentOnline
+                    ? `Nodo ${nodeName || 'Proxmox'} online: applicazione diretta a caldo senza riavvio tramite Live Agent.`
+                    : `Nodo ${nodeName || 'Proxmox'} online: la selezione viene prenotata e applicata al riavvio.`
                   : 'Nodo spento: la selezione viene prenotata e accesa tramite Wake-on-LAN.'}
               </p>
               <div className="flex flex-wrap gap-2 mt-2">
                 {snapshot && (
                   <Chip tone="emerald">
                     Pool RAM: {snapshot.ram_pool_gib} GiB ({snapshot.ram_pool_source})
+                  </Chip>
+                )}
+                {isServerOnline && (
+                  <Chip tone={effectiveAgentOnline ? 'emerald' : 'amber'}>
+                    {effectiveAgentOnline ? 'Live Agent Online' : 'Live Agent Offline (Reboot)'}
                   </Chip>
                 )}
                 {syncedAt && <Chip>Ultimo sync: {new Date(syncedAt).toLocaleString('it-IT')}</Chip>}
@@ -468,25 +492,61 @@ export function BootProfileModal({
         {/* Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/80 space-y-3">
           {selectedEntry && isServerOnline && !isShutdownAll && (
-            <div className="rounded-xl border border-amber-800/50 bg-amber-950/30 p-3 space-y-2">
-              <div className="flex items-start gap-2 text-xs text-amber-200">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div
+              className={`rounded-xl border p-3 space-y-2 ${
+                useLiveSwitch
+                  ? 'border-emerald-800/50 bg-emerald-950/25'
+                  : 'border-amber-800/50 bg-amber-950/30'
+              }`}
+            >
+              <div
+                className={`flex items-start gap-2 text-xs ${
+                  useLiveSwitch ? 'text-emerald-200' : 'text-amber-200'
+                }`}
+              >
+                {useLiveSwitch ? (
+                  <Zap className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
                 <span>
-                  Il nodo Proxmox verrà riavviato per applicare il profilo selezionato al boot
-                  tramite State-Pull.
+                  {useLiveSwitch
+                    ? 'Applicazione dinamica a caldo tramite vm-boot-agent: nessun riavvio del server fisico Proxmox.'
+                    : 'Il nodo Proxmox verrà riavviato per applicare il profilo selezionato al boot tramite State-Pull.'}
                 </span>
               </div>
               {needsRebootAck && (
-                <label className="flex items-start gap-2 text-xs text-amber-100 cursor-pointer">
+                <label
+                  className={`flex items-start gap-2 text-xs cursor-pointer ${
+                    useLiveSwitch ? 'text-emerald-100' : 'text-amber-100'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={rebootConfirmed}
                     onChange={(e) => setConfirmedProfile(e.target.checked ? selectedProfile : null)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-amber-500"
+                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-emerald-500"
                   />
                   <span>
-                    Confermo il riavvio del nodo con {runningVmsCount} VM attualmente in esecuzione
-                    (Proxmox eseguirà lo spegnimento ACPI prima del riavvio).
+                    {useLiveSwitch
+                      ? `Confermo l'arresto ACPI pulito delle ${runningVmsCount} VM attualmente attive per riallocare l'hardware e avviare il nuovo profilo senza riavviare l'host.`
+                      : `Confermo il riavvio del nodo con ${runningVmsCount} VM attualmente in esecuzione (Proxmox eseguirà lo spegnimento ACPI prima del riavvio).`}
+                  </span>
+                </label>
+              )}
+              {effectiveAgentOnline && (
+                <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer pt-1 border-t border-slate-800/70">
+                  <input
+                    type="checkbox"
+                    checked={forceReboot}
+                    onChange={(e) => {
+                      setForceReboot(e.target.checked);
+                      setConfirmedProfile(null);
+                    }}
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-amber-500"
+                  />
+                  <span>
+                    Forza riavvio completo del nodo Proxmox (consigliato solo se un driver PCIe/VFIO richiede un reset hardware completo)
                   </span>
                 </label>
               )}
@@ -506,7 +566,14 @@ export function BootProfileModal({
             {isServerOnline ? (
               <div className="flex items-center gap-2 text-emerald-400 font-mono text-[11px]">
                 <Zap className="w-3.5 h-3.5" />
-                <span>Nodo {nodeName || 'PVE'} Online • Stage + Riavvio</span>
+                <span>
+                  Nodo {nodeName || 'PVE'} Online •{' '}
+                  {isShutdownAll
+                    ? 'Arresto Diretto VM'
+                    : useLiveSwitch
+                    ? 'Switch Live (Zero Riavvio)'
+                    : 'Stage + Riavvio Nodo'}
+                </span>
               </div>
             ) : (
               <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px]">
@@ -543,7 +610,9 @@ export function BootProfileModal({
                       {isShutdownAll
                         ? 'Spegni Tutte le VM (Senza Riavvio)'
                         : isServerOnline
-                        ? 'Prenota e Riavvia Nodo'
+                        ? useLiveSwitch
+                          ? 'Applica Ora (Senza Riavvio)'
+                          : 'Prenota e Riavvia Nodo'
                         : 'Prenota e Avvia con WoL'}
                     </span>
                   </>

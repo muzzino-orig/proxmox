@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.96.0] - 2026-12-12
+
+### Added
+- **Live host orchestration daemon without mandatory host reboot** (`proxmox/vm-boot-agent.service` + `vm-boot-menu.sh --daemon`): lightweight background `systemd` agent maintaining an outbound HTTP Long-Polling loop (`GET /api/proxmox/live-command?consume=true&wait=25`) authenticated with `BOOT_PROFILES_SYNC_TOKEN`. Applies complete hardware-arbitrated profile switches (`vm_profile`, `host_gui`, `host_shell`, `shutdown_all`) in ~10–30 s under `/run/vm-boot-menu.lock` without opening inbound ports on Proxmox or bundling SSH inside the container. Enabled by default in `proxmox/install.sh` (opt out via `--disable-agent`) and packaged in the rolling `proxmox-host-plane.tar.gz` release.
+- **Mutual live `host_gui` teardown & non-destructive single-VM startup (`vm-boot-menu.sh --start-vm <vmid>`)**: live transitions out of `host_gui` automatically stop `lightdm.service` and release `bluetooth.service`/`btusb`, while transitions into `host_gui` shut down running VMs first. Single QEMU VM starts run non-destructive pre-checks against active VFIO `hostpci`, USB Bluetooth, `HugePages_Free`, and CPU `affinity` thread overlap before calling `qm start`.
+- **Live command broker, heartbeat tracking & single-VM BFF endpoints** (`lib/liveCommand.ts`, `app/api/proxmox/live-command/route.ts`, `app/api/proxmox/vms/[vmid]/action/route.ts`): `globalThis`-backed command queue isolated from early-boot reservations, ~50 ms Long-Poll wakeup, 45 s agent liveness detection, full `ENABLE_SIMULATION=true` parity, durable `activity_logs` audit events, and direct Proxmox REST lifecycle controls (`shutdown`, `stop`, `reboot`, and LXC `start`) with explicit `Content-Length`.
+- **Dashboard hot-switch UX & per-VM controls** (`components/BootProfileModal.tsx`, `components/ServerStatusBar.tsx`, `components/VMList.tsx`, `app/page.tsx`): `Live Agent Online` badge, primary *Applica Ora (Senza Riavvio)* action with optional *Forza Riavvio Completo del Nodo* fallback toggle, real-time execution banner with automatic VM list refresh, and per-card *Avvia / Arresta / Riavvia / Stop* (2-step confirmed) buttons.
+- **Test coverage** (`tests/unit/liveCommand.test.ts`, `tests/integration/liveOrchestrationRoutes.test.ts`, extended `tests/bash/harness.sh` and `tests/bash/installHarness.sh`): 19 new Vitest and Bash harness cases (141 total across 19 files).
+
+### Changed
+- **Comprehensive reorganization of `README.md` and `ARCHITECTURE.md`**: restructured into a task-ordered operational manual and coordinated protocol blueprint with clickable tables of contents, prominent `--enable-menu` boot-activation guidance and mode comparison tables, audited `COOKIE_SECURE` / `STRICT_ENV_VALIDATION` defaults, four-channel dual-plane protocol diagrams, two-tier logging documentation, and complete CLI/repository references.
+
 ## [0.95.0] - 2026-12-12
 
 ### Changed

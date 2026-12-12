@@ -125,6 +125,7 @@ jobs:
             pin-smt-1to1.sh \
             vm-boot-menu.json.example \
             vm-boot-menu.service \
+            vm-boot-agent.service \
             vm-boot-sync.service \
             vm-boot-sync.timer
           echo "Tarball contents:"

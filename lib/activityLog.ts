@@ -28,7 +28,11 @@ export type DurableActivityAction =
   | 'SHUTDOWN_REQUESTED'
   | 'LOGIN_SUCCESS'
   | 'LOGIN_FAILED'
-  | 'BOOT_REPORT';
+  | 'BOOT_REPORT'
+  | 'LIVE_COMMAND_QUEUED'
+  | 'LIVE_COMMAND_EXECUTED'
+  | 'LIVE_COMMAND_FAILED'
+  | 'VM_ACTION_REQUESTED';
 
 /**
  * Persists one lifecycle event into `activity_logs`.

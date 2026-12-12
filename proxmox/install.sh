@@ -10,6 +10,7 @@ set -euo pipefail
 #   - vm-boot-menu.sh             -> /usr/local/bin/vm-boot-menu.sh
 #   - vm-boot-menu.json           -> /usr/local/bin/vm-boot-menu.json (only if absent)
 #   - vm-boot-menu.service        -> /etc/systemd/system/  (boot menu trigger, C2)
+#   - vm-boot-agent.service       -> /etc/systemd/system/  (live long-poll daemon)
 #   - vm-boot-sync.service/.timer -> /etc/systemd/system/  (catalog Push-Sync, A4)
 #   - pin-smt-1to1.sh             -> snippet storage       (SMT QEMU hookscript)
 #
@@ -25,6 +26,7 @@ BOOT_SCRIPT_SRC="${SCRIPT_DIR}/vm-boot-menu.sh"
 BOOT_CONFIG_SRC="${SCRIPT_DIR}/vm-boot-menu.json.example"
 HOOKSCRIPT_SRC="${SCRIPT_DIR}/pin-smt-1to1.sh"
 MENU_SERVICE_SRC="${SCRIPT_DIR}/vm-boot-menu.service"
+AGENT_SERVICE_SRC="${SCRIPT_DIR}/vm-boot-agent.service"
 SYNC_SERVICE_SRC="${SCRIPT_DIR}/vm-boot-sync.service"
 SYNC_TIMER_SRC="${SCRIPT_DIR}/vm-boot-sync.timer"
 
@@ -34,6 +36,7 @@ SYSTEMD_DIR="/etc/systemd/system"
 BOOT_SCRIPT="${BIN_DIR}/vm-boot-menu.sh"
 BOOT_CONFIG="${BIN_DIR}/vm-boot-menu.json"
 MENU_SERVICE="${SYSTEMD_DIR}/vm-boot-menu.service"
+AGENT_SERVICE="${SYSTEMD_DIR}/vm-boot-agent.service"
 SYNC_SERVICE="${SYSTEMD_DIR}/vm-boot-sync.service"
 SYNC_TIMER="${SYSTEMD_DIR}/vm-boot-sync.timer"
 STORAGE_CFG="/etc/pve/storage.cfg"
@@ -59,6 +62,7 @@ UNINSTALL=0
 PURGE_CONFIG=0
 ENABLE_MENU=0
 DISABLE_MENU=0
+DISABLE_AGENT=0
 CLEAN_LEGACY=0
 CONFIG_SRC=""
 SNIPPETS_DIR=""
@@ -83,6 +87,7 @@ Opzioni:
   --enable-menu      Abilita vm-boot-menu.service su tty1 al boot (preserva lo stato
                      originale di getty@tty1 e lo ripristina all'uscita se era enabled).
   --disable-menu     Disabilita vm-boot-menu.service e ripristina lo stato originale di getty@tty1.
+  --disable-agent    Non abilitare/avviare vm-boot-agent.service (demone comandi live dalla Web App).
   --clean-legacy     Rimuove (con backup) vecchi autologin tty1 e hook in .bash_profile/.bashrc.
   --uninstall        Rimuove unit systemd, hookscript e script installati e ripristina getty@tty1.
   --purge-config     Con --uninstall: rimuove anche /usr/local/bin/vm-boot-menu.json.
@@ -100,6 +105,7 @@ while [ $# -gt 0 ]; do
         --purge-config)  PURGE_CONFIG=1; shift ;;
         --enable-menu)   ENABLE_MENU=1; shift ;;
         --disable-menu)  DISABLE_MENU=1; shift ;;
+        --disable-agent|--no-agent) DISABLE_AGENT=1; shift ;;
         --clean-legacy)  CLEAN_LEGACY=1; shift ;;
         --config)
             if [ $# -lt 2 ] || [ -z "${2:-}" ]; then err "Percorso file mancante dopo --config."; exit 1; fi
@@ -121,8 +127,8 @@ if [ "$PURGE_CONFIG" -eq 1 ] && [ "$UNINSTALL" -eq 0 ]; then
     err "--purge-config richiede --uninstall."
     exit 1
 fi
-if [ "$UNINSTALL" -eq 1 ] && { [ "$ENABLE_MENU" -eq 1 ] || [ "$DISABLE_MENU" -eq 1 ]; }; then
-    err "Opzioni incompatibili: --uninstall non può essere combinato con --enable-menu/--disable-menu."
+if [ "$UNINSTALL" -eq 1 ] && { [ "$ENABLE_MENU" -eq 1 ] || [ "$DISABLE_MENU" -eq 1 ] || [ "$DISABLE_AGENT" -eq 1 ]; }; then
+    err "Opzioni incompatibili: --uninstall non può essere combinato con --enable-menu/--disable-menu/--disable-agent."
     exit 1
 fi
 
@@ -138,7 +144,7 @@ run_cmd() {
 # preflight_install — verifies all required source files and bash syntax before mutating anything.
 preflight_install() {
     local missing=0
-    local required=("$BOOT_SCRIPT_SRC" "$MENU_SERVICE_SRC" "$SYNC_SERVICE_SRC" "$SYNC_TIMER_SRC")
+    local required=("$BOOT_SCRIPT_SRC" "$MENU_SERVICE_SRC" "$AGENT_SERVICE_SRC" "$SYNC_SERVICE_SRC" "$SYNC_TIMER_SRC")
 
     if [ ! -f "$BOOT_CONFIG" ]; then
         required+=("${CONFIG_SRC:-$BOOT_CONFIG_SRC}")
@@ -438,6 +444,7 @@ install_units() {
     check_legacy_tty_hooks
 
     install_local_file "$MENU_SERVICE_SRC" "$MENU_SERVICE" 0644
+    install_local_file "$AGENT_SERVICE_SRC" "$AGENT_SERVICE" 0644
     install_local_file "$SYNC_SERVICE_SRC" "$SYNC_SERVICE" 0644
     install_local_file "$SYNC_TIMER_SRC" "$SYNC_TIMER" 0644
     run_cmd systemctl daemon-reload
@@ -455,6 +462,14 @@ install_units() {
         info "vm-boot-menu.service disabilitato."
     else
         info "vm-boot-menu.service installato (stato boot invariato; usa --enable-menu o --disable-menu per modificarlo)."
+    fi
+
+    if [ "$DISABLE_AGENT" -eq 1 ]; then
+        run_cmd systemctl disable --now vm-boot-agent.service 2>/dev/null || true
+        info "vm-boot-agent.service disabilitato (--disable-agent)."
+    else
+        run_cmd systemctl enable --now vm-boot-agent.service
+        info "vm-boot-agent.service abilitato e avviato."
     fi
 
     run_cmd systemctl enable --now vm-boot-sync.timer
@@ -643,12 +658,13 @@ do_uninstall() {
     info "=== Disinstallazione piano host Proxmox ==="
     run_cmd systemctl disable --now vm-boot-sync.timer 2>/dev/null || true
     run_cmd systemctl stop vm-boot-sync.service 2>/dev/null || true
+    run_cmd systemctl disable --now vm-boot-agent.service 2>/dev/null || true
     run_cmd systemctl disable --now vm-boot-menu.service 2>/dev/null || true
 
     restore_getty_state
 
     local u
-    for u in "$MENU_SERVICE" "$SYNC_SERVICE" "$SYNC_TIMER"; do
+    for u in "$MENU_SERVICE" "$AGENT_SERVICE" "$SYNC_SERVICE" "$SYNC_TIMER"; do
         if [ -f "$u" ]; then
             run_cmd rm -f "$u"
             info "Rimossa ${u}"

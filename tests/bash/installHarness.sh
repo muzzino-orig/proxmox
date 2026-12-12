@@ -92,6 +92,7 @@ BOOTSTUB
     printf '#!/usr/bin/env bash\n' > "$REPO/pin-smt-1to1.sh"
     command chmod 0755 "$REPO/pin-smt-1to1.sh"
     printf '[Unit]\n' > "$REPO/vm-boot-menu.service"
+    printf '[Unit]\n' > "$REPO/vm-boot-agent.service"
     printf '[Unit]\n' > "$REPO/vm-boot-sync.service"
     printf '[Unit]\n' > "$REPO/vm-boot-sync.timer"
 
@@ -100,6 +101,7 @@ BOOTSTUB
     BOOT_CONFIG_SRC="$REPO/vm-boot-menu.json.example"
     HOOKSCRIPT_SRC="$REPO/pin-smt-1to1.sh"
     MENU_SERVICE_SRC="$REPO/vm-boot-menu.service"
+    AGENT_SERVICE_SRC="$REPO/vm-boot-agent.service"
     SYNC_SERVICE_SRC="$REPO/vm-boot-sync.service"
     SYNC_TIMER_SRC="$REPO/vm-boot-sync.timer"
     BIN_DIR="$TMP/usr/local/bin"
@@ -107,13 +109,14 @@ BOOTSTUB
     BOOT_SCRIPT="$BIN_DIR/vm-boot-menu.sh"
     BOOT_CONFIG="$BIN_DIR/vm-boot-menu.json"
     MENU_SERVICE="$SYSTEMD_DIR/vm-boot-menu.service"
+    AGENT_SERVICE="$SYSTEMD_DIR/vm-boot-agent.service"
     SYNC_SERVICE="$SYSTEMD_DIR/vm-boot-sync.service"
     SYNC_TIMER="$SYSTEMD_DIR/vm-boot-sync.timer"
     STORAGE_CFG="$TMP/storage.cfg"
     STATE_DIR="$TMP/var/lib/vm-boot-menu"
     GETTY_STATE_FILE="$STATE_DIR/getty-tty1.state"
     HOOKSCRIPT_DST=""
-    DRY_RUN=0; NO_SYNC=1; NO_SMT=0; UNINSTALL=0; PURGE_CONFIG=0; ENABLE_MENU=0; DISABLE_MENU=0; CLEAN_LEGACY=0
+    DRY_RUN=0; NO_SYNC=1; NO_SMT=0; UNINSTALL=0; PURGE_CONFIG=0; ENABLE_MENU=0; DISABLE_MENU=0; DISABLE_AGENT=0; CLEAN_LEGACY=0
     CONFIG_SRC=""; SNIPPETS_DIR=""; JQ_HOOKSCRIPT=""
     RESOLVED_SNIPPETS_DIR=""; RESOLVED_STORAGE=""; GETTY_ORIG_STATE=""; CONFIG_CREATED_FROM_TEMPLATE=0
     LEGACY_DROPIN_DIR="$TMP/etc/systemd/system/getty@tty1.service.d"
@@ -175,8 +178,19 @@ case "$CASE_NAME" in
     install_units >/dev/null
     log="$(cat "$MUTATION_LOG")"
     assert_contains "SYSTEMCTL: daemon-reload" "$log"
+    assert_contains "SYSTEMCTL: enable --now vm-boot-agent.service" "$log"
     assert_contains "SYSTEMCTL: enable --now vm-boot-sync.timer" "$log"
     assert_not_contains "enable vm-boot-menu.service" "$log"
+    ;;
+
+  units-disable-agent)
+    setup_tmp
+    DISABLE_AGENT=1
+    install_units >/dev/null
+    log="$(cat "$MUTATION_LOG")"
+    assert_contains "SYSTEMCTL: disable --now vm-boot-agent.service" "$log"
+    assert_not_contains "enable --now vm-boot-agent.service" "$log"
+    assert_contains "SYSTEMCTL: enable --now vm-boot-sync.timer" "$log"
     ;;
 
   units-enable-menu)
@@ -333,6 +347,7 @@ PROF
   uninstall-preserves-config)
     setup_tmp
     printf '[Unit]\n' > "$MENU_SERVICE"
+    printf '[Unit]\n' > "$AGENT_SERVICE"
     printf '[Unit]\n' > "$SYNC_SERVICE"
     printf '[Unit]\n' > "$SYNC_TIMER"
     printf '#!/usr/bin/env bash\n' > "$BOOT_SCRIPT"; command chmod 0755 "$BOOT_SCRIPT"
@@ -341,6 +356,7 @@ PROF
     do_uninstall >/dev/null
     log="$(cat "$MUTATION_LOG")"
     assert_contains "RM: -f $MENU_SERVICE" "$log"
+    assert_contains "RM: -f $AGENT_SERVICE" "$log"
     assert_contains "RM: -f $SYNC_SERVICE" "$log"
     assert_contains "RM: -f $SYNC_TIMER" "$log"
     assert_contains "RM: -f $BOOT_SCRIPT" "$log"

@@ -106,4 +106,46 @@ describe('vm-boot-menu.sh bash units (A1/A3)', () => {
     expect(status).toBe(0);
     expect(output).toContain('PASS: pull-http-500-retry');
   });
+
+  it('posts a well-formed live command completion report with Bearer auth', () => {
+    const { status, output } = runCase('live-report-ok');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: live-report-ok');
+  });
+
+  it('claims and executes apply_profile from the live long-poll channel', () => {
+    const { status, output } = runCase('live-poll-apply-profile-ok');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: live-poll-apply-profile-ok');
+  });
+
+  it('captures and reports error details when a live profile switch fails', () => {
+    const { status, output } = runCase('live-poll-apply-profile-fail');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: live-poll-apply-profile-fail');
+  });
+
+  it('claims and executes start_vm from the live long-poll channel', () => {
+    const { status, output } = runCase('live-poll-start-vm-ok');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: live-poll-start-vm-ok');
+  });
+
+  it('blocks single-VM start when another running VM already holds PCIe/GPU passthrough', () => {
+    const { status, output } = runCase('single-vm-gpu-conflict-vm');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: single-vm-gpu-conflict-vm');
+  });
+
+  it('blocks single-VM start when CPU affinity overlaps with a running VM', () => {
+    const { status, output } = runCase('single-vm-affinity-conflict');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: single-vm-affinity-conflict');
+  });
+
+  it('starts a single stopped VM when hardware pre-checks pass cleanly', () => {
+    const { status, output } = runCase('single-vm-start-ok');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: single-vm-start-ok');
+  });
 });
