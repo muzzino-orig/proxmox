@@ -11,6 +11,10 @@ const nextConfig = (phase: string): NextConfig => ({
   },
   output: 'standalone',
   transpilePackages: ['motion'],
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  },
   // Next.js 16 enables Turbopack by default. Declaring an (empty) Turbopack
   // config satisfies the bundler check so the build runs on Turbopack while the
   // webpack config below remains available for explicit `--webpack` usage.
