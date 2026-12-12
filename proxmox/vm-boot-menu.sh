@@ -1574,7 +1574,7 @@ avvia_profilo_vm() {
 }
 
 attiva_bt_host() {
-    local usb_dir drv tries
+    local usb_dir drv
     if ! usb_dir=$(find_usb_sysfs_dir); then
         err "E-HW-07" "Dongle Bluetooth (${BT_USB_ID}) non rilevato sul bus USB dell'host. Avvio annullato."
         return 1
@@ -1597,7 +1597,8 @@ attiva_bt_host() {
         echo 0 > "$usb_dir/authorized" 2>/dev/null || true
         sleep 0.5
         echo 1 > "$usb_dir/authorized" 2>/dev/null || true
-        for tries in 1 2 3 4 5 6; do
+        # Bounded retry (up to 6 attempts) waiting for the btusb driver to re-bind.
+        for ((attempt = 0; attempt < 6; attempt++)); do
             drv=$(get_usb_bound_driver "$usb_dir")
             [ "$drv" = "btusb" ] && break
             sleep 0.5

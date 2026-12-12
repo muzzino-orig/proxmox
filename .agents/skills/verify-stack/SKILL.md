@@ -39,6 +39,19 @@ All three commands must exit with code `0`.
   ```bash
   bash proxmox/vm-boot-menu.sh --config proxmox/vm-boot-menu.json.example --test
   ```
+- If `proxmox/install.sh` or `proxmox/pin-smt-1to1.sh` was modified:
+  ```bash
+  bash -n proxmox/install.sh
+  bash -n proxmox/pin-smt-1to1.sh
+  ```
+- ShellCheck the production host scripts at CI's error threshold (pre-existing style nits in `vm-boot-menu.sh` are tracked separately):
+  ```bash
+  shellcheck --severity=error proxmox/install.sh proxmox/pin-smt-1to1.sh
+  ```
+- Installer dry-run smoke (exits 0 without mutating anything):
+  ```bash
+  bash proxmox/install.sh --dry-run
+  ```
 - Confirm zero real private LAN IPs, tokens, or secrets appear in `proxmox/`.
 
 ## Step 4 — Report

@@ -72,6 +72,9 @@ jobs:
           VM_BOOT_ONLINE_CPUS_OVERRIDE=0-15 bash proxmox/vm-boot-menu.sh \
             --config proxmox/vm-boot-menu.json.example --list-json | jq -e . > /dev/null
 
+      - name: Installer smoke (dry-run)
+        run: bash proxmox/install.sh --dry-run
+
       - name: Dual-plane contract validation
         # Feeds vm-boot-menu.sh --list-json through the app's strict sync schema.
         run: >-

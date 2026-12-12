@@ -20,7 +20,7 @@ case "$PHASE" in
       SMP_N="${BASH_REMATCH[1]}"
       if [ "$SMP_N" -ne "$TOTAL" ]; then
         echo "[ERR-SMT] VM ${VMID}: cores*sockets=${TOTAL} ma args contiene '-smp ${SMP_N}'." >&2
-        echo "[ERR-SMT] Esegui: /usr/local/bin/sync-vm-smt.sh ${VMID}" >&2
+        echo "[ERR-SMT] Rimedio: riesegui un apply del profilo dal boot menu (vm-boot-menu.sh), oppure ripara '-smp' manualmente su VM ${VMID}." >&2
         logger -t vm-cpu-pin "ERRORE VM ${VMID}: mismatch cores=${TOTAL} vs -smp ${SMP_N}"
         exit 1
       fi
