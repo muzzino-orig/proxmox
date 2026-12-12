@@ -286,6 +286,8 @@ load_configuration() {
         elif (.vms != null and (.vms | type) != "object") then "BAD_VMS"
         elif ((.profiles | type) != "array" or (.profiles | length) == 0) then "BAD_PROFILES"
         elif (.settings.smt_pairs != null and (.settings.smt_pairs | type) != "array") then "BAD_SMT"
+        elif (.schema_version != null and (.schema_version | type) != "string") then "BAD_SCHEMA_VERSION"
+        elif (.schema_version != null and .schema_version != "2.1") then "BAD_SCHEMA_VERSION"
         else "OK"
         end
     ' "$CONFIG_FILE" 2>&1); then
@@ -300,6 +302,7 @@ load_configuration() {
         BAD_VMS)      record_cfg_err "E-CFG-05" "La sezione 'vms' deve essere un oggetto JSON."; return 1 ;;
         BAD_PROFILES) record_cfg_err "E-CFG-04" "La sezione 'profiles' deve essere un array non vuoto."; return 1 ;;
         BAD_SMT)      record_cfg_err "E-CPU-01" "'settings.smt_pairs' deve essere un array JSON."; return 1 ;;
+        BAD_SCHEMA_VERSION) record_cfg_err "E-CFG-12" "'schema_version' deve essere la stringa '2.1' (contratto boot-profile v2.1)."; return 1 ;;
     esac
 
     # 2) Extract settings + hardware + smt_pairs + VM catalog (jq call #2)
@@ -1299,6 +1302,28 @@ run_cmd() {
     "$@"
 }
 
+# Anti-concurrency lock: prevents two orchestrator instances from mutating VMs
+# at the same time (e.g. the boot menu is already running and a manual --profile
+# invocation starts concurrently). Read-only modes (--test/--list-json/--sync)
+# never acquire it.
+LOCK_FILE="/run/vm-boot-menu.lock"
+
+acquire_lock() {
+    if ! command -v flock >/dev/null 2>&1; then
+        warn "W-ENV-03" "'flock' non disponibile: protezione anti-concorrenza saltata."
+        return 0
+    fi
+    if ! exec 9>"$LOCK_FILE"; then
+        err "E-ENV-05" "Impossibile creare il lock file $LOCK_FILE."
+        return 1
+    fi
+    if ! flock -n 9; then
+        err "E-ENV-06" "Un'altra esecuzione di vm-boot-menu.sh è già in corso ($LOCK_FILE). Operazione annullata."
+        return 1
+    fi
+    return 0
+}
+
 spegni_tutte_le_vm() {
     require_proxmox_runtime || return 1
 
@@ -1828,11 +1853,12 @@ export_list_json() {
     done
 
     printf '%s\n' "${items[@]}" | jq -s \
+        --arg schema_version "2.1" \
         --argjson ram_pool_gib "$RAM_POOL_GIB" \
         --argjson ram_pool_mib "$RAM_POOL_MIB" \
         --arg ram_pool_source "$RAM_POOL_SOURCE" \
         --arg default_profile "$DEFAULT_PROFILE" \
-        '{ram_pool_gib:$ram_pool_gib, ram_pool_mib:$ram_pool_mib, ram_pool_source:$ram_pool_source, default_profile:$default_profile, profiles:.}'
+        '{schema_version:$schema_version, ram_pool_gib:$ram_pool_gib, ram_pool_mib:$ram_pool_mib, ram_pool_source:$ram_pool_source, default_profile:$default_profile, profiles:.}'
 }
 
 # =========================================================
@@ -1859,6 +1885,12 @@ if [ "$LIST_JSON" -eq 1 ]; then
 fi
 
 if [ -n "$CLI_PROFILE" ]; then
+    # Dry-run only simulates the profile without executing it, so it must not
+    # contend for the execution lock. Skipping it also keeps --dry-run usable on
+    # non-root CI/dev hosts where /run is not writable.
+    if [ "$DRY_RUN" -eq 0 ]; then
+        acquire_lock || exit 1
+    fi
     execute_profile "$CLI_PROFILE"
     exit $?
 fi
@@ -2006,9 +2038,14 @@ controlla_profilo_remoto() {
     echo ">> TROVATO PROFILO PRENOTATO DA REMOTO: OPZIONE $prof"
     echo "=========================================================="
     sleep 1
-    execute_profile "$prof"
-    exit $?
+    if execute_profile "$prof"; then
+        exit 0
+    fi
+    warn "E-EXEC-01" "Esecuzione del profilo remoto '$prof' fallita. Proseguo con il menu locale."
+    echo ""
 }
+
+acquire_lock || exit 1
 
 if [ "$FIRST_RUN" -eq 1 ]; then
     # Best-effort Push-Sync in a silent non-blocking background subshell:
@@ -2071,8 +2108,12 @@ while true; do
         if [ -z "$choice" ]; then
             choice="$DEFAULT_PROFILE"
             echo -e "\n\nTempo scaduto! Avvio opzione predefinita ($DEFAULT_PROFILE)..."
-            execute_profile "$DEFAULT_PROFILE"
-            exit $?
+            if execute_profile "$DEFAULT_PROFILE"; then
+                exit 0
+            fi
+            warn "E-EXEC-01" "Avvio del profilo predefinito '$DEFAULT_PROFILE' fallito. Selezione manuale richiesta."
+            FIRST_RUN=0
+            continue
         else
             echo -e "\n\nOpzione selezionata: $choice"
         fi

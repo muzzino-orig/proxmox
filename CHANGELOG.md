@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.92.0] - 2026-12-12
+
+### Added
+- **CI verification workflow** (`.github/workflows/ci.yml`): on every pull request targeting `main` it runs the full verification stack — TypeScript typecheck, ESLint, simulation-parity production build, standalone output integrity, shell syntax and ShellCheck, the boot-script self-test and dry-run smoke — plus the new dual-plane contract gate. Runs secretless with `ENABLE_SIMULATION=true`.
+- **Dual-plane contract validator** (`.github/scripts/validate-boot-contract.mjs`): feeds the host snapshot produced by `vm-boot-menu.sh --list-json` through the Web App's strict `syncPayloadSchema`, so CI fails loudly when the two planes drift apart before the sync endpoint ever rejects a real host push.
+- **Boot-script execution lock**: `vm-boot-menu.sh` now takes a non-blocking `flock` on `/run/vm-boot-menu.lock` for real profile runs, preventing concurrent boots. Read-only and simulation modes (`--test`, `--list-json`, `--sync`, `--dry-run`) never lock.
+
+### Changed
+- **Unified `schema_version` as the string `"2.1"`** across `vm-boot-menu.json.example`, the host script (export and config validation) and the sync route. The sync endpoint now parses with a strict `syncPayloadSchema` and rejects any snapshot that does not declare `"2.1"`, so the host script and the Web App must be deployed together.
+- **Graceful fallback to the interactive menu** when a staged or remote profile fails to execute, instead of aborting the boot sequence.
+
+### Fixed
+- **Documentation and banner drift**: corrected stale Next.js 15 references to 16 in `README.md` and `ARCHITECTURE.md`, and removed the hardcoded `v0.90.1` from the container entrypoint banner.
+
 ## [0.91.1] - 2026-12-12
 
 ### Changed

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { env } from '@/src/env';
-import { bootProfileSnapshotSchema, type BootProfilesSyncResult } from '@/lib/bootProfileTypes';
+import { syncPayloadSchema, type BootProfilesSyncResult } from '@/lib/bootProfileTypes';
 import {
   extractSyncToken,
   verifySyncToken,
@@ -21,6 +21,9 @@ export const dynamic = 'force-dynamic';
  *
  * Authentication: `Authorization: Bearer <BOOT_PROFILES_SYNC_TOKEN>`
  * (the `X-Sync-Token` header is accepted as a fallback).
+ *
+ * Contract gate: the payload must carry `schema_version: "2.1"`; any other
+ * version is rejected so host and Web App stay version-locked (Directive 9).
  */
 export async function POST(req: NextRequest) {
   if (!env.BOOT_PROFILES_SYNC_TOKEN) {
@@ -51,7 +54,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const payload: unknown = await req.json();
-    const parsed = bootProfileSnapshotSchema.safeParse(payload);
+    const parsed = syncPayloadSchema.safeParse(payload);
 
     if (!parsed.success) {
       addProxmoxLog({

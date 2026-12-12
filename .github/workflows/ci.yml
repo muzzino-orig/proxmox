@@ -1,0 +1,76 @@
+name: CI
+
+# Runs the full verification stack (mirrors .agents/skills/verify-stack) plus the
+# dual-plane boot-profile contract gate on every pull request targeting main.
+# Secretless: the build runs in simulation parity (ENABLE_SIMULATION=true) so no
+# production credentials or LAN reachability are required (Directive 6).
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: Verify stack & dual-plane contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (tsc)
+        run: npx tsc --noEmit
+
+      - name: Lint (eslint)
+        run: npm run lint
+
+      - name: Production build (simulation parity)
+        run: ENABLE_SIMULATION=true npm run build
+
+      - name: Standalone output integrity
+        run: test -f .next/standalone/server.js
+
+      - name: Shell syntax check
+        run: bash -n proxmox/*.sh
+
+      - name: ShellCheck (errors only)
+        # Pre-existing style nits in vm-boot-menu.sh are tracked separately; the
+        # gate fails only on real errors so this PR stays a quick-win change.
+        run: shellcheck --severity=error proxmox/*.sh
+
+      - name: Boot script self-test
+        run: >-
+          VM_BOOT_ONLINE_CPUS_OVERRIDE=0-15
+          bash proxmox/vm-boot-menu.sh
+          --config proxmox/vm-boot-menu.json.example
+          --test
+
+      - name: Boot script smoke (dry-run + list-json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VM_BOOT_ONLINE_CPUS_OVERRIDE=0-15 bash proxmox/vm-boot-menu.sh \
+            --config proxmox/vm-boot-menu.json.example --dry-run 1
+          VM_BOOT_ONLINE_CPUS_OVERRIDE=0-15 bash proxmox/vm-boot-menu.sh \
+            --config proxmox/vm-boot-menu.json.example --list-json | jq -e . > /dev/null
+
+      - name: Dual-plane contract validation
+        # Feeds vm-boot-menu.sh --list-json through the app's strict sync schema.
+        run: >-
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON
+          .github/scripts/validate-boot-contract.mjs

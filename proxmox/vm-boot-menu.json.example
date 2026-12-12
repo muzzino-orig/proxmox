@@ -64,7 +64,7 @@
       "vms[].affinity": "(optional string) Manual CPU pinning override; must contain exactly 'cores' threads and must not split an SMT pair."
     }
   },
-  "schema_version": 1,
+  "schema_version": "2.1",
   "settings": {
     "timeout": 15,
     "default_profile": "1",
