@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Container name** updated to `proxmox_vm_boot_manager_web` in `docker-compose.yml` and the README deployment snippet.
 - **Host-plane installer hardened (`proxmox/install.sh`)**: added `--disable-menu` and `--clean-legacy` flags, `getty@tty1` boot-state save/restore so the login prompt returns to its exact prior state on disable/uninstall, legacy tty1 autologin and shell-hook cleanup with backup plus post-edit `bash -n` validation, robust snippet-storage resolution via `pvesm`/`storage.cfg`, and a snippets content-type check.
 - **Boot menu service unit (`proxmox/vm-boot-menu.service`)**: switched to `Type=idle`, added `ConditionPathExists=/dev/tty0`, explicit `Conflicts=`/`Before=` ordering against `getty@tty1.service` and `rescue.service`, and an `ExecStopPost` hook that restores `getty@tty1` when the boot menu exits.
+- **Host-plane test harness realigned and extended (`tests/bash/`)**: `install.sh` exposes the legacy tty1 cleanup paths as overridable variables (defaults unchanged, production behaviour identical) so the cleanup is unit-testable without root; the bash harness mirrors the hardened installer (new state variables, renamed functions, an `install` stub handling `-o`/`-g`/`-d`) and coverage grew from 20 to 29 cases, adding `getty@tty1` save/restore, `--disable-menu`, `--clean-legacy` end-to-end removal, legacy profile-hook cleanup and pre-flight asset validation.
 
 ## [0.94.0] - 2026-12-12
 

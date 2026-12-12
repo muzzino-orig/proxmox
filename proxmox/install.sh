@@ -40,6 +40,11 @@ STORAGE_CFG="/etc/pve/storage.cfg"
 STATE_DIR="/var/lib/vm-boot-menu"
 GETTY_STATE_FILE="${STATE_DIR}/getty-tty1.state"
 
+# --- Legacy tty1 cleanup paths (overridable for testing; defaults unchanged) ---
+LEGACY_DROPIN_DIR="/etc/systemd/system/getty@tty1.service.d"
+LEGACY_PROFILE_FILES=("/root/.bash_profile" "/root/.profile" "/root/.bashrc")
+LEGACY_BACKUP_ROOT="/root"
+
 # --- Runtime resolved state (avoid subshell loss) ----------
 RESOLVED_SNIPPETS_DIR=""
 RESOLVED_STORAGE=""
@@ -58,7 +63,7 @@ CLEAN_LEGACY=0
 CONFIG_SRC=""
 SNIPPETS_DIR=""
 
-err()  { printf '[install] ERRORE: %s\n' "$1" >&2; }
+err() { printf '[install] ERRORE: %s\n' "$1" >&2; }
 warn() { printf '[install] AVVISO: %s\n' "$1"; }
 info() { printf '[install] %s\n' "$1"; }
 
@@ -311,7 +316,7 @@ PY
 
 # check_legacy_tty_hooks — detects (and with --clean-legacy removes) legacy tty1 autologin and shell hooks.
 check_legacy_tty_hooks() {
-    local dropin_dir="/etc/systemd/system/getty@tty1.service.d"
+    local dropin_dir="$LEGACY_DROPIN_DIR"
     local legacy_dropins=()
     local legacy_profiles=()
     local found_items=()
@@ -327,7 +332,7 @@ check_legacy_tty_hooks() {
         done
     fi
 
-    for f in /root/.bash_profile /root/.profile /root/.bashrc; do
+    for f in "${LEGACY_PROFILE_FILES[@]}"; do
         if [ -f "$f" ] && grep -qw "vm-boot-menu" "$f" 2>/dev/null; then
             legacy_profiles+=("$f")
             found_items+=("$f")
@@ -339,7 +344,7 @@ check_legacy_tty_hooks() {
     fi
 
     if [ "$CLEAN_LEGACY" -eq 1 ]; then
-        local bak="/root/backup-legacy-tty1-$(date +%F_%H%M%S)"
+        local bak="${LEGACY_BACKUP_ROOT}/backup-legacy-tty1-$(date +%F_%H%M%S)"
         run_cmd mkdir -p "$bak"
         for f in "${legacy_dropins[@]}"; do
             run_cmd cp -a "$f" "$bak/"

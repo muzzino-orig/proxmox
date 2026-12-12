@@ -52,10 +52,10 @@ describe('install.sh bash units (C1)', () => {
     expect(output).toContain('PASS: dry-run-no-mutations');
   });
 
-  it('install_file fails when the source asset is missing', () => {
-    const { status, output } = runCase('install-file-missing-source');
+  it('preflight fails when a source asset is missing', () => {
+    const { status, output } = runCase('preflight-missing-source');
     expect(status).toBe(0);
-    expect(output).toContain('PASS: install-file-missing-source');
+    expect(output).toContain('PASS: preflight-missing-source');
   });
 
   it('never overwrites an existing production config', () => {
@@ -76,7 +76,7 @@ describe('install.sh bash units (C1)', () => {
     expect(output).toContain('PASS: units-default-enable');
   });
 
-  it('enables the boot menu unit and warns about the getty conflict with --enable-menu', () => {
+  it('enables the boot menu unit and records getty@tty1 state with --enable-menu', () => {
     const { status, output } = runCase('units-enable-menu');
     expect(status).toBe(0);
     expect(output).toContain('PASS: units-enable-menu');
@@ -146,6 +146,64 @@ describe('install.sh bash units (C1)', () => {
     const { status, output } = runCase('sync-attempted');
     expect(status).toBe(0);
     expect(output).toContain('PASS: sync-attempted');
+  });
+});
+
+describe('install.sh getty state management', () => {
+  it('reads a previously saved getty state without overwriting', () => {
+    const { status, output } = runCase('getty-save-read-existing');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: getty-save-read-existing');
+  });
+
+  it('creates the getty state file when absent', () => {
+    const { status, output } = runCase('getty-save-creates-when-absent');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: getty-save-creates-when-absent');
+  });
+
+  it('restores getty@tty1 to enabled and clears the state file', () => {
+    const { status, output } = runCase('getty-restore-enabled');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: getty-restore-enabled');
+  });
+
+  it('restores getty@tty1 to masked', () => {
+    const { status, output } = runCase('getty-restore-masked');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: getty-restore-masked');
+  });
+
+  it('leaves getty untouched when no prior state was recorded', () => {
+    const { status, output } = runCase('getty-restore-no-state');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: getty-restore-no-state');
+  });
+
+  it('--disable-menu disables the menu unit and restores getty', () => {
+    const { status, output } = runCase('disable-menu-restores-getty');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: disable-menu-restores-getty');
+  });
+});
+
+describe('install.sh legacy tty1 hook cleanup', () => {
+  it('clean_profile_file removes the legacy hook and preserves other commands', () => {
+    const { status, output } = runCase('clean-profile-removes-legacy-hook');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: clean-profile-removes-legacy-hook');
+  });
+
+  it('--clean-legacy removes drop-ins and profile hooks end-to-end', () => {
+    const { status, output } = runCase('clean-legacy-end-to-end');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: clean-legacy-end-to-end');
+  });
+
+  it('refuses --enable-menu when legacy hooks exist without --clean-legacy', () => {
+    const { status, output } = runCase('legacy-detected-enable-menu-guard');
+    expect(status).toBe(0);
+    expect(output).toContain('PASS: legacy-detected-enable-menu-guard');
   });
 });
 
